@@ -121,43 +121,39 @@ public void nx_bvh_refit_node(uint64_t block, uint node_index) {
         const float origin = lo[axis];
         const float extent = hi[axis] - origin;
         // Two below the estimate, which float rounding can put one above the
-        // true step, and the bytes the one answer each: as the CPU builds.
+        // true step; a step holds every child where its last grid point
+        // reaches the high side, and the bytes are the one answer each: as
+        // the CPU builds.
         int biased = 1;
         if (extent > 0.0)
             biased = clamp(int(ceil(log2(extent / 255.0))) + 127 - 2, 1, 254);
-        for (; biased <= 254; ++biased) {
-            const float step = asfloat(uint(biased) << 23u);
-            bool fits = true;
-            uint lo_word = 0u;
-            uint hi_word = 0u;
-            for (uint c = 0u; c < count && fits; ++c) {
-                const float clo = child_lo[c][axis];
-                const float chi = child_hi[c][axis];
-                uint qlo = uint(clamp(floor((clo - origin) / step), 0.0, 255.0));
-                while (qlo < 255u && nx_bvh_decode(origin, qlo + 1u, step) <= clo)
-                    ++qlo;
-                while (qlo > 0u && nx_bvh_decode(origin, qlo, step) > clo)
-                    --qlo;
-                const float guess = ceil((chi - origin) / step);
-                uint qhi = uint(clamp(guess, float(qlo), 255.0));
-                while (qhi > qlo && nx_bvh_decode(origin, qhi - 1u, step) >= chi)
-                    --qhi;
-                while (qhi <= 255u && nx_bvh_decode(origin, qhi, step) < chi)
-                    ++qhi;
-                if (qhi > 255u) {
-                    fits = false;
-                    break;
-                }
-                lo_word |= qlo << (c * 8u);
-                hi_word |= qhi << (c * 8u);
-            }
-            if (fits || biased == 254) {
-                meta |= uint(biased) << (axis * 8u);
-                lo_words[axis] = lo_word;
-                hi_words[axis] = hi_word;
-                break;
-            }
+        while (biased < 254 &&
+               nx_bvh_decode(origin, 255u, asfloat(uint(biased) << 23u)) <
+                   hi[axis])
+            ++biased;
+        const float step = asfloat(uint(biased) << 23u);
+        uint lo_word = 0u;
+        uint hi_word = 0u;
+        for (uint c = 0u; c < count; ++c) {
+            const float clo = child_lo[c][axis];
+            const float chi = child_hi[c][axis];
+            uint qlo = uint(clamp(floor((clo - origin) / step), 0.0, 255.0));
+            while (qlo < 255u && nx_bvh_decode(origin, qlo + 1u, step) <= clo)
+                ++qlo;
+            while (qlo > 0u && nx_bvh_decode(origin, qlo, step) > clo)
+                --qlo;
+            const float guess = ceil((chi - origin) / step);
+            uint qhi = uint(clamp(guess, float(qlo), 255.0));
+            while (qhi > qlo && nx_bvh_decode(origin, qhi - 1u, step) >= chi)
+                --qhi;
+            while (qhi < 255u && nx_bvh_decode(origin, qhi, step) < chi)
+                ++qhi;
+            lo_word |= qlo << (c * 8u);
+            hi_word |= qhi << (c * 8u);
         }
+        meta |= uint(biased) << (axis * 8u);
+        lo_words[axis] = lo_word;
+        hi_words[axis] = hi_word;
     }
     node.origin_x = lo.x;
     node.origin_y = lo.y;

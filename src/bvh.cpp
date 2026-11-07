@@ -329,8 +329,10 @@ void expand(const nx::vector<Binary> &nodes, const u32 slot, Wide &wide) {
 /// axis's step the smallest power of two that holds them all: every decoded
 /// box holds its child's. Each byte is the one answer (the last whose
 /// decoded corner is at or below a low side, the first at or above a high
-/// one) and the search starts below any estimate's rounding, so the GPU
-/// refit (nxg_bvh), in float alone, writes the same bytes.
+/// one), so a step holds them all exactly where its last grid point reaches
+/// the box's high side, which the search, started below any estimate's
+/// rounding, tests alone; the GPU refit (nxg_bvh), in float alone, writes
+/// the same bytes.
 void quantize(const Box &box, const Box *const children, const u32 count,
               NxBvhNode &out) {
   u32 meta = count << 24;
@@ -340,44 +342,37 @@ void quantize(const Box &box, const Box *const children, const u32 count,
     const f32 origin = box.lo[axis];
     const f64 extent = f64{box.hi[axis]} - f64{origin};
     i32 biased = 1;
-    if (extent > 0.0) {
-      const i32 e = nx::cast<i32>(std::ceil(std::log2(extent / 255.0)));
-      biased = std::clamp(e + 127 - 2, 1, 254);
+    if (extent > 0.0)
+      biased = std::clamp(std::ilogb(extent / 255.0) + 127 - 2, 1, 254);
+    while (biased < 254 &&
+           decode(origin, 255, step_of(nx::cast<u32>(biased))) < box.hi[axis])
+      ++biased;
+    const f32 step = step_of(nx::cast<u32>(biased));
+    // A power of two, so multiplying by its reciprocal is dividing.
+    const f64 per_step = 1.0 / f64{step};
+    u32 lo_word = 0;
+    u32 hi_word = 0;
+    for (u32 c = 0; c < count; ++c) {
+      const f32 lo = children[c].lo[axis];
+      const f32 hi = children[c].hi[axis];
+      f64 guess = std::floor((f64{lo} - f64{origin}) * per_step);
+      u32 qlo = nx::cast<u32>(std::clamp(guess, 0.0, 255.0));
+      while (qlo < 255 && decode(origin, qlo + 1, step) <= lo)
+        ++qlo;
+      while (qlo > 0 && decode(origin, qlo, step) > lo)
+        --qlo;
+      guess = std::ceil((f64{hi} - f64{origin}) * per_step);
+      u32 qhi = nx::cast<u32>(std::clamp(guess, nx::cast<f64>(qlo), 255.0));
+      while (qhi > qlo && decode(origin, qhi - 1, step) >= hi)
+        --qhi;
+      while (qhi < 255 && decode(origin, qhi, step) < hi)
+        ++qhi;
+      lo_word |= qlo << (c * 8);
+      hi_word |= qhi << (c * 8);
     }
-    for (;; ++biased) {
-      const f32 step = step_of(nx::cast<u32>(biased));
-      bool fits = true;
-      u32 lo_word = 0;
-      u32 hi_word = 0;
-      for (u32 c = 0; c < count && fits; ++c) {
-        const f32 lo = children[c].lo[axis];
-        const f32 hi = children[c].hi[axis];
-        f64 guess = std::floor((f64{lo} - f64{origin}) / f64{step});
-        u32 qlo = nx::cast<u32>(std::clamp(guess, 0.0, 255.0));
-        while (qlo < 255 && decode(origin, qlo + 1, step) <= lo)
-          ++qlo;
-        while (qlo > 0 && decode(origin, qlo, step) > lo)
-          --qlo;
-        guess = std::ceil((f64{hi} - f64{origin}) / f64{step});
-        u32 qhi = nx::cast<u32>(std::clamp(guess, nx::cast<f64>(qlo), 255.0));
-        while (qhi > qlo && decode(origin, qhi - 1, step) >= hi)
-          --qhi;
-        while (qhi <= 255 && decode(origin, qhi, step) < hi)
-          ++qhi;
-        if (qhi > 255) {
-          fits = false;
-          break;
-        }
-        lo_word |= qlo << (c * 8);
-        hi_word |= qhi << (c * 8);
-      }
-      if (fits || biased >= 254) {
-        meta |= nx::cast<u32>(biased) << (axis * 8);
-        lo_words[axis] = lo_word;
-        hi_words[axis] = hi_word;
-        break;
-      }
-    }
+    meta |= nx::cast<u32>(biased) << (axis * 8);
+    lo_words[axis] = lo_word;
+    hi_words[axis] = hi_word;
   }
   out.origin_x = box.lo[0];
   out.origin_y = box.lo[1];

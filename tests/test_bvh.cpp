@@ -589,6 +589,39 @@ TEST_CASE("gfx bvh: a top level's bytes are the same built here and on 8 "
                     here.value().bytes.size()) == 0);
 }
 
+TEST_CASE("gfx bvh: top level build bench: 1k, 10k and 100k instances, "
+          "here and on the workers") {
+  // Measures, it does not check: run with NX_BVH_BENCH set, in release.
+  if (std::getenv("NX_BVH_BENCH") == nullptr)
+    SKIP("NX_BVH_BENCH is not set");
+  const Soup soup = make_soup(200, 83);
+  const gfx::bvh_geometry geometry = geometry_of(soup);
+  auto bottom = gfx::build_bvh_here({&geometry, 1});
+  REQUIRE(bottom.has_value());
+  nx::thread_pool pool({.name = "nx-test-bvh-bench"});
+  for (const u32 count : {1000u, 10000u, 100000u}) {
+    Random random(84 + count);
+    nx::vector<gfx::bvh_instance> instances;
+    for (u32 i = 0; i < count; ++i)
+      instances.push_back(
+          instance_of(make_placement(random, 1, i), bottom.value().bytes));
+    f64 here_ms = 0.0;
+    f64 pool_ms = 0.0;
+    constexpr u32 RUNS = 20;
+    for (u32 run = 0; run < RUNS; ++run) {
+      auto here = gfx::build_bvh_top_here(instances);
+      REQUIRE(here.has_value());
+      here_ms += nx::cast<f64>(here.value().build_ns) / 1e6;
+      auto built = gfx::build_bvh_top(pool, instances).get();
+      REQUIRE(built.has_value());
+      pool_ms += nx::cast<f64>(built.value().build_ns) / 1e6;
+    }
+    std::printf("bvh top bench: %u instances: %.3f ms here, %.3f ms on %u "
+                "workers\n",
+                count, here_ms / RUNS, pool_ms / RUNS, pool.worker_count());
+  }
+}
+
 TEST_CASE("gfx bvh: instances a top level cannot hold are refused, and so "
           "are malformed top levels") {
   const Soup soup = make_soup(50, 91);
