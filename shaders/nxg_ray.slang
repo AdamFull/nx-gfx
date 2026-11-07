@@ -171,8 +171,8 @@ NxRaySpace nx_ray_space(float3 origin, float3 direction) {
     uint kz = size.y > size.x ? 1u : 0u;
     if (size.z > size[kz])
         kz = 2u;
-    uint kx = (kz + 1u) % 3u;
-    uint ky = (kx + 1u) % 3u;
+    uint kx = kz == 2u ? 0u : kz + 1u;
+    uint ky = kx == 2u ? 0u : kx + 1u;
     if (direction[kz] < 0.0) {
         const uint swap = kx;
         kx = ky;
@@ -181,9 +181,12 @@ NxRaySpace nx_ray_space(float3 origin, float3 direction) {
     space.kx = kx;
     space.ky = ky;
     space.kz = kz;
-    space.sx = direction[kx] / direction[kz];
-    space.sy = direction[ky] / direction[kz];
-    space.sz = 1.0 / direction[kz];
+    // The largest component is never below the clamp, so its reciprocal is
+    // the one the box tests use; the shear multiplies by it rather than
+    // dividing again.
+    space.sz = space.inverse[kz];
+    space.sx = direction[kx] * space.sz;
+    space.sy = direction[ky] * space.sz;
     return space;
 }
 
@@ -239,13 +242,27 @@ bool nx_bvh_triangle(NxBvhTriangle triangle, NxRaySpace ray, float tmin,
     return true;
 }
 
+/// Puts the nearer of two children first.
+void nx_bvh_order(inout float near_a, inout uint word_a, inout float near_b,
+                  inout uint word_b) {
+    if (near_b < near_a) {
+        const float n = near_a;
+        near_a = near_b;
+        near_b = n;
+        const uint w = word_a;
+        word_a = word_b;
+        word_b = w;
+    }
+}
+
 /// Traces @p ray through a software top level, as the hardware nx_trace does:
 /// instances whose mask shares no bit with @p mask skipped, the NX_RAY_ flags
 /// `Flags` and each instance's NX_RAY_INSTANCE_ flags honoured. One stack
 /// serves both levels: entering an instance pushes NX_BVH_NONE, which brings
 /// the walk back to the top level's space when it is popped. Children are
-/// pushed farthest first, so the nearest is walked next; a stack that is full
-/// drops what does not fit.
+/// pushed farthest first, so the nearest is walked next (in the node's own
+/// order for NX_RAY_FIRST_HIT, which stops at whatever it meets); a stack
+/// that is full drops what does not fit.
 public bool nx_trace<let Flags : uint, S : IRayShade>(NxSoftwareScene scene,
                                                      NxRay ray, uint mask,
                                                      inout S shade) {
@@ -266,9 +283,11 @@ public bool nx_trace<let Flags : uint, S : IRayShade>(NxSoftwareScene scene,
     }
 
     const NxBvhBlock top = nx_bvh_block(scene.address);
-    const NxRaySpace world = nx_ray_space(ray.origin, ray.direction);
+    NxRaySpace space = nx_ray_space(ray.origin, ray.direction);
+    // The top level's leaves are instances, never triangles, so its boxes
+    // alone need its space back: the shear is not kept live across a walk.
+    const float3 world_inverse = space.inverse;
     NxBvhBlock block = top;
-    NxRaySpace space = world;
     bool in_bottom = false;
     uint instance_custom = 0u;
     uint instance_index = 0u;
@@ -284,7 +303,9 @@ public bool nx_trace<let Flags : uint, S : IRayShade>(NxSoftwareScene scene,
         const uint entry = stack[--depth];
         if (entry == NX_BVH_NONE) {
             block = top;
-            space = world;
+            space.origin = ray.origin;
+            space.direction = ray.direction;
+            space.inverse = world_inverse;
             in_bottom = false;
             continue;
         }
@@ -367,44 +388,49 @@ public bool nx_trace<let Flags : uint, S : IRayShade>(NxSoftwareScene scene,
         const float3 step = float3(nx_bvh_step(node.meta, 0u),
                                    nx_bvh_step(node.meta, 1u),
                                    nx_bvh_step(node.meta, 2u));
-        const uint words[4] = {node.children.x, node.children.y,
-                               node.children.z, node.children.w};
-        float near_of[4];
-        uint word_of[4];
-        uint hits = 0u;
-        for (uint c = 0u; c < count; ++c) {
-            const float3 low =
-                origin + float3(float(nx_bvh_byte(node.lo_x, c)),
-                                float(nx_bvh_byte(node.lo_y, c)),
-                                float(nx_bvh_byte(node.lo_z, c))) * step;
-            const float3 high =
-                origin + float3(float(nx_bvh_byte(node.hi_x, c)),
-                                float(nx_bvh_byte(node.hi_y, c)),
-                                float(nx_bvh_byte(node.hi_z, c))) * step;
-            const float3 t0 = (low - space.origin) * space.inverse;
-            const float3 t1 = (high - space.origin) * space.inverse;
+        // A grid byte's distance along the ray is byte * scale + offset, one
+        // multiply-add a slab.
+        const float3 scale = step * space.inverse;
+        const float3 offset = (origin - space.origin) * space.inverse;
+        // Each child's near distance, a missed one's infinite; unrolled and
+        // ordered in registers, as an array indexed by a loop lives in
+        // memory.
+        float4 near4 = float4(asfloat(0x7F800000u));
+        [unroll]
+        for (uint c = 0u; c < 4u; ++c) {
+            if (c >= count)
+                continue;
+            const float3 t0 = float3(float(nx_bvh_byte(node.lo_x, c)),
+                                     float(nx_bvh_byte(node.lo_y, c)),
+                                     float(nx_bvh_byte(node.lo_z, c))) * scale +
+                              offset;
+            const float3 t1 = float3(float(nx_bvh_byte(node.hi_x, c)),
+                                     float(nx_bvh_byte(node.hi_y, c)),
+                                     float(nx_bvh_byte(node.hi_z, c))) * scale +
+                              offset;
             const float3 nearest = min(t0, t1);
             const float3 farthest = max(t0, t1);
             const float near_t =
                 max(max(nearest.x, nearest.y), max(nearest.z, ray.tmin));
             const float far_t =
                 min(min(farthest.x, farthest.y), farthest.z) * WIDEN;
-            if (near_t > min(far_t, best))
-                continue;
-            // Kept nearest first.
-            uint at = hits;
-            while (at > 0u && near_of[at - 1u] > near_t) {
-                near_of[at] = near_of[at - 1u];
-                word_of[at] = word_of[at - 1u];
-                --at;
-            }
-            near_of[at] = near_t;
-            word_of[at] = words[c];
-            ++hits;
+            if (near_t <= min(far_t, best))
+                near4[c] = near_t;
         }
-        for (uint h = hits; h > 0u; --h)
-            if (depth < NX_BVH_STACK)
-                stack[depth++] = word_of[h - 1u];
+        uint4 word4 = node.children;
+        // Nearest first, but for a ray that stops at whatever it meets.
+        if ((Flags & NX_RAY_FIRST_HIT) == 0u) {
+            nx_bvh_order(near4.x, word4.x, near4.y, word4.y);
+            nx_bvh_order(near4.z, word4.z, near4.w, word4.w);
+            nx_bvh_order(near4.x, word4.x, near4.z, word4.z);
+            nx_bvh_order(near4.y, word4.y, near4.w, word4.w);
+            nx_bvh_order(near4.y, word4.y, near4.z, word4.z);
+        }
+        // Pushed farthest first, so the nearest is walked next.
+        [unroll]
+        for (uint h = 4u; h > 0u; --h)
+            if (near4[h - 1u] < asfloat(0x7F800000u) && depth < NX_BVH_STACK)
+                stack[depth++] = word4[h - 1u];
     }
     if (!found) {
         shade.miss();
