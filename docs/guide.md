@@ -387,6 +387,23 @@ quantized children. Refitting vertices that did not move gives back the
 bytes the CPU built. Every record lies on 16 bytes, as `NxPtr` reads and
 writes 16 at a time; that is why `NxBvhBounds` is padded to 32.
 
+A top level can also be built on the GPU, through `nxg_bvh`'s `nx_bvh_top_`
+passes over an `NxBvhTopBuild`: a linear BVH (Karras), the instances
+ordered by the Morton code of their boxes' centres, the binary tree split
+where the codes first differ, each internal node's box the union its
+leaves grow into it with atomics, and a 4-wide node for each binary node at
+an even depth, over its grandchildren, quantized as the refit quantizes.
+The consumer writes the entry points, one a pass with a barrier between
+each, and sorts the keys between the Morton and leaves passes;
+`bvh_top_gpu_layout_of` gives the inputs' and the block's bytes and where
+the rest lies in one scratch buffer. The inputs are `bvh_instance`s, the
+CPU builder's. Such a block is for tracing alone: it names no levels, its
+nodes are in the order they were made with no parents recorded, so it is
+neither refitted nor validated; its instance boxes and inverse rows are
+computed in float, the boxes rounded outward by a few ulps rather than from
+the CPU's exact f64. A struct holding a `uint64_t` is moved as `uint4`
+words, as Slang cannot store one word by word.
+
 `validate_bvh` checks a block from anywhere before it is trusted: offsets
 and counts that account for every byte, nodes after their parents and in
 their levels, each named by one child word, leaves that cover every

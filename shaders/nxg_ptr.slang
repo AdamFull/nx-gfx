@@ -122,6 +122,16 @@ public extension NxPtr<uint>
         return before;
     }
 
+    /// Keeps the lesser of word @p index and @p value in it, and returns
+    /// what it held before.
+    public uint atomic_min(uint index, uint value)
+    {
+        uint* word = (uint*)element_address(index);
+        uint before;
+        InterlockedMin(*word, value, before);
+        return before;
+    }
+
     /// Stores @p value in word @p index if it holds @p compare, and returns
     /// what it held before.
     public uint atomic_compare_exchange(uint index, uint compare, uint value)

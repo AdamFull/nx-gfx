@@ -780,6 +780,33 @@ nx::string_view bvh_error_name(const bvh_error error) noexcept {
   return "unknown";
 }
 
+bvh_top_gpu_layout bvh_top_gpu_layout_of(const u32 count) noexcept {
+  bvh_top_gpu_layout out;
+  if (count == 0)
+    return out;
+  out.count = count;
+  out.keys_count = std::bit_ceil(count);
+  out.capacity = count > 1 ? count - 1 : 1;
+  const u64 nodes = u64{count} * 2 - 1;
+  out.inputs = u64{count} * sizeof(NxBvhTopInput);
+  out.block = sizeof(NxBvhHeader) + u64{out.capacity} * sizeof(NxBvhNode) +
+              u64{count} * sizeof(NxBvhInstance);
+  u64 at = 0;
+  const auto region = [&at](const u64 bytes) {
+    const u64 here = at;
+    at = align16(at + bytes);
+    return here;
+  };
+  out.records_at = region(u64{count} * sizeof(NxBvhInstance));
+  out.keys_at = region(u64{out.keys_count} * 2 * sizeof(u32));
+  out.boxes_at = region((nodes + count) * 2 * 4 * sizeof(u32));
+  out.parents_at = region(nodes * sizeof(u32));
+  out.links_at = region(u64{out.capacity} * 4 * sizeof(u32));
+  out.state_at = region(NX_BVH_TOP_STATE_WORDS * sizeof(u32));
+  out.scratch = at;
+  return out;
+}
+
 nx::result<bvh_blob, bvh_error>
 build_bvh_here(const std::span<const bvh_geometry> geometries,
                const bvh_options &options) {

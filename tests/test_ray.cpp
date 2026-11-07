@@ -1108,6 +1108,222 @@ TEST_CASE("gfx ray: the software scene meets what the CPU reference and the "
 
 namespace {
 
+/// The GPU top-level build's passes (shaders/bvh_top.slang), run over a set
+/// of instances into a block of their own.
+struct TopBuild {
+  gfx::device &device;
+  gfx::shader_handle shader;
+  gfx::pipeline_handle passes[8];
+
+  static constexpr const char *ENTRIES[8] = {
+      "top_clear",  "top_place", "top_morton", "top_sort",
+      "top_leaves", "top_split", "top_grow",   "top_nodes"};
+
+  explicit TopBuild(gfx::device &dev) : device(dev) {
+    const nx::string base = nx::string(NX_GFX_TEST_SHADER_DIR) + "/bvh_top";
+    auto code = nx::fs::file_read(nx::fs::path_view(base + ".spv"));
+    auto refl = nx::fs::file_read_text(nx::fs::path_view(base + ".refl.json"));
+    if (!code.has_value() || !refl.has_value())
+      return;
+    shader = nx::gfx::test::create_shader(
+        device,
+        {.name = "bvh top", .code = code->data(), .code_size = code->size()},
+        refl->view());
+    if (!shader.valid())
+      return;
+    for (u32 p = 0; p < 8; ++p)
+      passes[p] = nx::gfx::test::compile_pipeline(
+          device,
+          gfx::compute_pipeline_desc{
+              .name = ENTRIES[p],
+              .compute = {.shader = shader, .entry_point = ENTRIES[p]}});
+  }
+  ~TopBuild() {
+    for (const gfx::pipeline_handle pass : passes)
+      gfx::destroy_pipeline(device, pass);
+    gfx::destroy_shader(device, shader);
+  }
+  [[nodiscard]] bool ready() const {
+    return std::all_of(std::begin(passes), std::end(passes),
+                       [](const gfx::pipeline_handle p) { return p.valid(); });
+  }
+
+  /// A block built on the GPU over @p instances, its buffer the caller's to
+  /// destroy; invalid where a step failed.
+  [[nodiscard]] gfx::buffer_handle
+  build(const std::span<const gfx::bvh_instance> instances) {
+    const gfx::bvh_top_gpu_layout layout =
+        gfx::bvh_top_gpu_layout_of(nx::cast<u32>(instances.size()));
+    if (layout.count == 0 || layout.keys_count > 1024)
+      return {};
+    const gfx::buffer_handle inputs =
+        gfx::create_buffer(device, {.name = "top inputs",
+                                    .size = layout.inputs,
+                                    .usage = gfx::buffer_usage::Storage |
+                                             gfx::buffer_usage::DeviceAddress |
+                                             gfx::buffer_usage::CopyDst});
+    const gfx::buffer_handle scratch =
+        gfx::create_buffer(device, {.name = "top scratch",
+                                    .size = layout.scratch,
+                                    .usage = gfx::buffer_usage::Storage |
+                                             gfx::buffer_usage::DeviceAddress});
+    const gfx::buffer_handle block =
+        gfx::create_buffer(device, {.name = "top block",
+                                    .size = layout.block,
+                                    .usage = gfx::buffer_usage::Storage |
+                                             gfx::buffer_usage::DeviceAddress});
+    bool built = false;
+    if (inputs.valid() && scratch.valid() && block.valid()) {
+      gfx::wait_upload(
+          device,
+          gfx::upload_buffer(device, inputs, 0,
+                             {reinterpret_cast<const u8 *>(instances.data()),
+                              instances.size_bytes()},
+                             state::ShaderReadOnly));
+      const u64 base = gfx::buffer_address(device, scratch);
+      const NxBvhTopBuild push{.inputs = gfx::buffer_address(device, inputs),
+                               .records = base + layout.records_at,
+                               .keys = base + layout.keys_at,
+                               .boxes = base + layout.boxes_at,
+                               .parents = base + layout.parents_at,
+                               .links = base + layout.links_at,
+                               .state = base + layout.state_at,
+                               .block = gfx::buffer_address(device, block),
+                               .count = layout.count,
+                               .keys_count = layout.keys_count,
+                               .capacity = layout.capacity,
+                               .reserved = 0};
+      const u32 threads[8] = {std::max(layout.count, 2u) - 1,
+                              layout.count,
+                              layout.keys_count,
+                              1,
+                              layout.count,
+                              layout.count - 1,
+                              layout.count,
+                              std::max(layout.count, 2u) - 1};
+      gfx::command_list *cmd = gfx::begin_headless_frame(device);
+      if (cmd != nullptr) {
+        transition(*cmd, scratch, state::Undefined, state::ShaderReadWrite);
+        transition(*cmd, block, state::Undefined, state::ShaderReadWrite);
+        for (u32 p = 0; p < 8; ++p) {
+          if (threads[p] == 0)
+            continue;
+          gfx::bind_pipeline(*cmd, passes[p]);
+          gfx::push_constants(*cmd, &push, sizeof(push));
+          gfx::dispatch(*cmd, p == 3 ? 1 : (threads[p] + 63) / 64);
+          transition(*cmd, scratch, state::ShaderReadWrite,
+                     state::ShaderReadWrite);
+          transition(*cmd, block, state::ShaderReadWrite,
+                     state::ShaderReadWrite);
+        }
+        transition(*cmd, block, state::ShaderReadWrite, state::ShaderReadOnly);
+        built = gfx::end_headless_frame(device);
+        gfx::wait_idle(device);
+      }
+    }
+    gfx::destroy_buffer(device, inputs);
+    gfx::destroy_buffer(device, scratch);
+    if (!built) {
+      gfx::destroy_buffer(device, block);
+      return {};
+    }
+    return block;
+  }
+};
+
+} // namespace
+
+TEST_CASE("gfx bvh: a top level built on the GPU meets what the one built "
+          "on the CPU meets, for one instance, many, and many in one place") {
+  RayFixture fixture;
+  if (!fixture.ready)
+    SKIP("no usable device");
+  gfx::device &device = fixture.device;
+  {
+    ParityShader software_shader(device, "ray_scene_software");
+    TopBuild top(device);
+    if (!software_shader.ready() || !top.ready())
+      SKIP("test shaders are not built in this configuration");
+    const nx::vector<float4> ray_data = parity_rays();
+    const gfx::buffer_handle rays =
+        gfx::create_buffer(device, {.name = "top rays",
+                                    .size = ray_data.size() * sizeof(float4),
+                                    .usage = gfx::buffer_usage::Storage |
+                                             gfx::buffer_usage::DeviceAddress |
+                                             gfx::buffer_usage::CopyDst});
+    gfx::wait_upload(device,
+                     gfx::upload_buffer(device, rays, 0, bytes_of_all(ray_data),
+                                        state::ShaderReadOnly));
+    const gfx::buffer_handle hits =
+        gfx::create_buffer(device, {.name = "top hits",
+                                    .size = PARITY_RAYS * 2 * sizeof(float4),
+                                    .usage = gfx::buffer_usage::Storage |
+                                             gfx::buffer_usage::DeviceAddress,
+                                    .memory = gfx::memory_usage::Readback,
+                                    .persistently_mapped = true});
+    REQUIRE(rays.valid());
+    REQUIRE(hits.valid());
+    ParityScene scene(device, true);
+    REQUIRE(scene.software_top.size() > 0);
+
+    // One instance; the scene's; and the scene's three times over, so keys
+    // tie three ways and their places break the ties.
+    nx::vector<gfx::bvh_instance> tripled;
+    for (u32 copy = 0; copy < 3; ++copy)
+      for (const gfx::bvh_instance &instance : scene.software)
+        tripled.push_back(instance);
+    const std::span<const gfx::bvh_instance> sets[] = {
+        {scene.software.data(), 1}, scene.software, tripled};
+    const char *const names[] = {"one instance", "the scene", "tripled"};
+    for (u32 s = 0; s < 3; ++s) {
+      const std::span<const gfx::bvh_instance> set = sets[s];
+      auto cpu = gfx::build_bvh_top_here(set);
+      REQUIRE(cpu.has_value());
+      const gfx::buffer_handle cpu_block = gfx::create_buffer(
+          device, {.name = "top cpu block",
+                   .size = cpu.value().bytes.size(),
+                   .usage = gfx::buffer_usage::Storage |
+                            gfx::buffer_usage::DeviceAddress |
+                            gfx::buffer_usage::CopyDst});
+      gfx::wait_upload(device, gfx::upload_buffer(device, cpu_block, 0,
+                                                  {cpu.value().bytes.data(),
+                                                   cpu.value().bytes.size()},
+                                                  state::ShaderReadOnly));
+      const gfx::buffer_handle gpu_block = top.build(set);
+      REQUIRE(gpu_block.valid());
+      const nx::vector<Met> from_cpu =
+          run_parity(device, nullptr, software_shader.main,
+                     gfx::buffer_address(device, cpu_block), rays, hits, 0.0f);
+      const nx::vector<Met> from_gpu =
+          run_parity(device, nullptr, software_shader.main,
+                     gfx::buffer_address(device, gpu_block), rays, hits, 0.0f);
+      REQUIRE(from_gpu.size() == PARITY_RAYS);
+      const Parity parity = compare_met(from_gpu, from_cpu);
+      u32 renamed = 0;
+      for (u32 r = 0; r < PARITY_RAYS; ++r)
+        if (from_gpu[r].hit && from_cpu[r].hit &&
+            from_gpu[r].t == from_cpu[r].t &&
+            from_gpu[r].primitive == from_cpu[r].primitive &&
+            from_gpu[r].instance != from_cpu[r].instance)
+          ++renamed;
+      std::printf("bvh top on the GPU, %s: %u of %u hit, %u differ from the "
+                  "CPU's, %u name another instance\n",
+                  names[s], parity.hits, PARITY_RAYS, parity.differ, renamed);
+      CHECK(parity.hits > 0u);
+      CHECK(parity.differ * 500 <= PARITY_RAYS);
+      CHECK(renamed == 0u);
+      gfx::destroy_buffer(device, gpu_block);
+      gfx::destroy_buffer(device, cpu_block);
+    }
+    gfx::destroy_buffer(device, hits);
+    gfx::destroy_buffer(device, rays);
+  }
+  gfx::wait_idle(device);
+  CHECK(fixture.validation_errors() == 0u);
+}
+
+namespace {
+
 struct RefitPush {
   u64 block = 0;
   u64 geometries = 0;

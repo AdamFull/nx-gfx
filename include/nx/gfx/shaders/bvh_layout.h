@@ -7,6 +7,7 @@
 // nxg_ray_layout module.
 
 #include "nx/gfx/shaders/interop.h"
+#include "nx/gfx/shaders/ray_layout.h"
 
 NX_CONST(uint, NX_BVH_MAGIC, 0x4842584Eu);
 // 2: bounds 32 bytes each from a 16-aligned offset, as shaders read every
@@ -128,6 +129,46 @@ struct NxBvhBounds {
   float pad1;
 };
 NX_SHARED_SIZE(NxBvhBounds, 32);
+
+// One instance of a top level as its builders take it (nx/gfx/bvh.h's
+// bvh_instance): its record as hardware takes it, the bottom level named as
+// the top level will name it, and that bottom level's bounds in its own space
+// (its NxBvhHeader's).
+struct NxBvhTopInput {
+  NxRayInstance instance;
+  NxBvhBounds bounds;
+};
+NX_SHARED_SIZE(NxBvhTopInput, 96);
+
+// A top level built on the GPU (nxg_bvh's nx_bvh_top_ functions), over
+// `count` inputs, each region an address the consumer made, at least as
+// large as nx::gfx::bvh_top_gpu_layout says: the inputs; the records in
+// their order; the Morton keys (uint2: code, input place), `keys_count` of
+// them, which the consumer sorts between the morton and leaves passes; the
+// boxes (two uint4 a box, lo then hi, order-preserving words), the internal
+// nodes', then the leaves' in key order, then the leaves' in input order;
+// each node's parent; each internal node's children and the 4-wide node it
+// is, NX_BVH_NONE for none (uint4); a few words of state (the centres'
+// bounds, the 4-wide nodes made); and the block, `capacity` nodes.
+struct NxBvhTopBuild {
+  uint64_t inputs;
+  uint64_t records;
+  uint64_t keys;
+  uint64_t boxes;
+  uint64_t parents;
+  uint64_t links;
+  uint64_t state;
+  uint64_t block;
+  uint count;
+  uint keys_count;
+  uint capacity;
+  uint reserved;
+};
+NX_SHARED_SIZE(NxBvhTopBuild, 80);
+// NxBvhTopBuild::state's words: the centres' low corner then high corner,
+// order-preserving, and the 4-wide nodes made.
+NX_CONST(uint, NX_BVH_TOP_STATE_WORDS, 8u);
+NX_CONST(uint, NX_BVH_TOP_STATE_NODES, 6u);
 
 NX_SHARED_FN uint nx_bvh_child_count(uint meta) { return meta >> 24u; }
 // The step of @p axis's grid: 2 to the power its exponent byte less 127.

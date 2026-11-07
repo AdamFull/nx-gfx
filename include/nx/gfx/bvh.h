@@ -30,11 +30,9 @@ struct bvh_geometry {
 
 /// One instance of a top level: its record as hardware takes it (its
 /// bottom_level what the top level will name the bottom level by), and that
-/// bottom level's bounds in its own space (its NxBvhHeader's).
-struct bvh_instance {
-  NxRayInstance instance;
-  NxBvhBounds bounds;
-};
+/// bottom level's bounds in its own space (its NxBvhHeader's). Shared with
+/// the GPU build, which reads them as they are.
+using bvh_instance = NxBvhTopInput;
 
 struct bvh_options {
   /// The primitives a leaf holds at most, 1 to NX_BVH_MAX_LEAF.
@@ -105,6 +103,29 @@ build_bvh_top(nx::thread_pool &pool, std::span<const bvh_instance> instances,
               const bvh_options &options = {},
               nx::cancellation_token token = {},
               nx::task_priority priority = nx::task_priority::Normal);
+
+/// What a top level built on the GPU over @p count instances needs
+/// (NxBvhTopBuild): the keys a power of two at least @p count, the 4-wide
+/// nodes the block holds at most, the inputs' and the block's bytes, and
+/// where each of the other regions lies in one scratch buffer of
+/// `scratch` bytes, each 16-aligned. A block built so is traced, never
+/// refitted or validated: it names no levels, and its nodes are in the
+/// order they were made.
+struct bvh_top_gpu_layout {
+  u32 count = 0;
+  u32 keys_count = 0;
+  u32 capacity = 0;
+  u64 inputs = 0;
+  u64 block = 0;
+  u64 records_at = 0;
+  u64 keys_at = 0;
+  u64 boxes_at = 0;
+  u64 parents_at = 0;
+  u64 links_at = 0;
+  u64 state_at = 0;
+  u64 scratch = 0;
+};
+[[nodiscard]] bvh_top_gpu_layout bvh_top_gpu_layout_of(u32 count) noexcept;
 
 /// Checks a block from anywhere, a file or a cook, before it is trusted: its
 /// header, every offset and count within @p bytes, nodes after their parents
