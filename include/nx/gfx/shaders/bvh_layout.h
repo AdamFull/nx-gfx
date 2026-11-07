@@ -27,6 +27,10 @@ NX_CONST(uint, NX_BVH_STACK, 64u);
 // leaves name instances (a top level) rather than triangles.
 NX_CONST(uint, NX_BVH_HAS_BOUNDS, 0x1u);
 NX_CONST(uint, NX_BVH_TOP, 0x2u);
+// Reserved for procedural geometry, designed and not built: leaves naming
+// boxes whose hits a shader's own intersection decides. Nothing writes it,
+// and validate_bvh refuses a block carrying it as bvh_error::Unsupported.
+NX_CONST(uint, NX_BVH_PROCEDURAL, 0x4u);
 // NxBvhInstance::flags' low bits: the instance's place in its top level's
 // input.
 NX_CONST(uint, NX_BVH_INSTANCE_INDEX_MASK, 0x00FFFFFFu);

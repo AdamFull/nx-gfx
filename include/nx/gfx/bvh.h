@@ -63,6 +63,9 @@ enum class bvh_error : u8 {
   BadMagic,
   BadVersion,
   BadLayout,
+  /// A block of procedural boxes (NX_BVH_PROCEDURAL), which nothing walks
+  /// yet.
+  Unsupported,
 };
 
 [[nodiscard]] nx::string_view bvh_error_name(bvh_error error) noexcept;

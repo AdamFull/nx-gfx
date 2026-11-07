@@ -268,6 +268,14 @@ TEST_CASE("gfx bvh: malformed blocks are refused") {
   CHECK(check([](u8 *b) {
           reinterpret_cast<NxBvhHeader *>(b)->version = NX_BVH_VERSION + 1u;
         }) == gfx::bvh_error::BadVersion);
+  // Procedural boxes are reserved and refused by name; a flag no format
+  // names is malformed.
+  CHECK(check([](u8 *b) {
+          reinterpret_cast<NxBvhHeader *>(b)->flags |= NX_BVH_PROCEDURAL;
+        }) == gfx::bvh_error::Unsupported);
+  CHECK(check([](u8 *b) {
+          reinterpret_cast<NxBvhHeader *>(b)->flags |= 0x80u;
+        }) == gfx::bvh_error::BadLayout);
   CHECK(check([](u8 *b) {
           reinterpret_cast<NxBvhHeader *>(b)->node_count += 1u;
         }) == gfx::bvh_error::BadLayout);

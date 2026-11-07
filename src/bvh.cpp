@@ -776,6 +776,8 @@ nx::string_view bvh_error_name(const bvh_error error) noexcept {
     return "a BVH block of another version";
   case bvh_error::BadLayout:
     return "a malformed BVH block";
+  case bvh_error::Unsupported:
+    return "a BVH block of procedural boxes, which nothing walks yet";
   }
   return "unknown";
 }
@@ -841,6 +843,8 @@ validate_bvh(const std::span<const u8> bytes) noexcept {
     return nx::err(bvh_error::BadMagic);
   if (header->version != NX_BVH_VERSION)
     return nx::err(bvh_error::BadVersion);
+  if ((header->flags & NX_BVH_PROCEDURAL) != 0)
+    return nx::err(bvh_error::Unsupported);
   const u64 nodes = header->node_count;
   const u64 primitives = header->primitive_count;
   const u64 levels = header->level_count;

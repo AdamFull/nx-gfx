@@ -385,7 +385,9 @@ writes 16 at a time; that is why `NxBvhBounds` is padded to 32.
 `validate_bvh` checks a block from anywhere before it is trusted: offsets
 and counts that account for every byte, nodes after their parents and in
 their levels, leaves that cover every triangle exactly once, finite
-corners. `trace_bvh` and `trace_bvh_scene` (through a top level, with a
+corners. `NX_BVH_PROCEDURAL` is reserved for leaves of boxes a shader's own
+intersection decides, which nothing builds or walks yet; a block carrying it
+is refused as `bvh_error::Unsupported`, never read as triangles. `trace_bvh` and `trace_bvh_scene` (through a top level, with a
 ray mask) are the CPU reference a shader traversal is tested against:
 nearest hit, every triangle opaque, watertight (Woop, Benthin and Wald), a
 box's far distance widened by a few ulps.
