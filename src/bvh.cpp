@@ -679,8 +679,10 @@ build_instances(Tree &tree, const std::span<const bvh_instance> instances) {
         valid.store(false, std::memory_order_relaxed);
         continue;
       }
-      // The box's eight corners placed, held by a box rounded outward.
-      Box box;
+      // The box's eight corners placed, held by a box rounded outward:
+      // rounding is monotonic, so once an axis is the same as per corner.
+      f64 placed_lo[3] = {INF, INF, INF};
+      f64 placed_hi[3] = {-INF, -INF, -INF};
       for (u32 corner = 0; corner < 8; ++corner) {
         const f64 p[3] = {(corner & 1) ? hi[0] : lo[0],
                           (corner & 2) ? hi[1] : lo[1],
@@ -688,11 +690,14 @@ build_instances(Tree &tree, const std::span<const bvh_instance> instances) {
         for (u32 r = 0; r < 3; ++r) {
           const f64 placed = rows.m[r][0] * p[0] + rows.m[r][1] * p[1] +
                              rows.m[r][2] * p[2] + rows.m[r][3];
-          const f32 down = std::nextafter(nx::cast<f32>(placed), -INF);
-          const f32 up = std::nextafter(nx::cast<f32>(placed), INF);
-          box.lo[r] = std::min(box.lo[r], down);
-          box.hi[r] = std::max(box.hi[r], up);
+          placed_lo[r] = std::min(placed_lo[r], placed);
+          placed_hi[r] = std::max(placed_hi[r], placed);
         }
+      }
+      Box box;
+      for (u32 r = 0; r < 3; ++r) {
+        box.lo[r] = std::nextafter(nx::cast<f32>(placed_lo[r]), -INF);
+        box.hi[r] = std::nextafter(nx::cast<f32>(placed_hi[r]), INF);
       }
       if (!std::isfinite(box.lo[0] + box.lo[1] + box.lo[2] + box.hi[0] +
                          box.hi[1] + box.hi[2])) {
