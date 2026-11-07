@@ -362,8 +362,9 @@ macro does not reach into an imported module, and builds its software
 variant as a file that sets that define and includes the source; that
 variant needs no ray-query capability and compiles for Metal. The walk keeps
 one stack of `NX_BVH_STACK` entries for both levels and drops what does not
-fit. A node's four children are tested in registers, one multiply-add a
-slab, and pushed nearest first through a sorting network, or in the node's
+fit, its inner nodes in a loop of their own so a warp's lanes walking them
+step together. A node's four children are tested in registers, one
+multiply-add a slab, and pushed nearest first through a sorting network, or in the node's
 own order for `NX_RAY_FIRST_HIT`, which stops at whatever it meets; the top
 level keeps only its ray's reciprocal across an instance, as its leaves are
 never triangles. Its triangle test is watertight in float alone, without
