@@ -183,8 +183,8 @@ void write_compacted_sizes(
 }
 
 bool read_compacted_sizes(const device &dev, const query_pool_handle pool,
-                          const std::span<u64> out) {
-  return be(dev).read_compacted_sizes(pool, out);
+                          const std::span<u64> out, const u32 first) {
+  return be(dev).read_compacted_sizes(pool, out, first);
 }
 
 bool copy_acceleration_structure(command_list &cmd,

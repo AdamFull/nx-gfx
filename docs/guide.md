@@ -343,8 +343,10 @@ token (the future then reports cancelled). Both give the same bytes for the
 same input and options whatever the workers: a binary tree by binned SAH
 whose node slots follow from the triangles they span, so subtrees built at
 once write apart, then a level-order collapse to four children. Past a
-depth limit a node splits at its median, which bounds the levels and so a
-traversal's stack. Input with no triangles, counts not multiples of three,
+depth limit a node splits at its median, which bounds the levels and so the
+CPU walk's stack; a shader's walk keeps `NX_BVH_STACK` entries for both
+levels together and drops what does not fit (below), so a tree whose depth
+nears the limit can lose hits on the GPU that the CPU finds. Input with no triangles, counts not multiples of three,
 an index past the positions, a position not finite or options out of range
 is refused, never built.
 
@@ -384,7 +386,8 @@ writes 16 at a time; that is why `NxBvhBounds` is padded to 32.
 
 `validate_bvh` checks a block from anywhere before it is trusted: offsets
 and counts that account for every byte, nodes after their parents and in
-their levels, leaves that cover every triangle exactly once, finite
+their levels, each named by one child word, leaves that cover every
+triangle exactly once (one instance a leaf in a top level), finite
 corners. `NX_BVH_PROCEDURAL` is reserved for leaves of boxes a shader's own
 intersection decides, which nothing builds or walks yet; a block carrying it
 is refused as `bvh_error::Unsupported`, never read as triangles. `trace_bvh` and `trace_bvh_scene` (through a top level, with a

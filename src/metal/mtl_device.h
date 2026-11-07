@@ -308,7 +308,7 @@ public:
     return {};
   }
   [[nodiscard]] bool read_compacted_sizes(gfx::query_pool_handle,
-                                          std::span<u64>) const noexcept {
+                                          std::span<u64>, u32) const noexcept {
     return false;
   }
   [[nodiscard]] u64 acceleration_structure_address(

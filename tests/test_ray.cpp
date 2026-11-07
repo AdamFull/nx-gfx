@@ -430,19 +430,28 @@ TEST_CASE("gfx ray: a compacted copy is no larger and traces the same") {
     Scene scene(device, FLAGS);
     REQUIRE(scene.made());
     const gfx::query_pool_handle pool =
-        gfx::create_compacted_size_pool(device, 1);
+        gfx::create_compacted_size_pool(device, 2);
     REQUIRE(pool.valid());
 
     gfx::command_list *cmd = nullptr;
     REQUIRE(((cmd = gfx::begin_headless_frame(device)) != nullptr));
-    gfx::reset_queries(*cmd, pool, 0, 1);
+    gfx::reset_queries(*cmd, pool, 0, 2);
     REQUIRE(scene.build(*cmd));
     gfx::write_compacted_sizes(*cmd, {&scene.bottom, 1}, pool);
+    gfx::write_compacted_sizes(*cmd, {&scene.bottom, 1}, pool, 1);
     REQUIRE(gfx::end_headless_frame(device));
     gfx::wait_idle(device);
 
     u64 compacted = 0;
     REQUIRE(gfx::read_compacted_sizes(device, pool, {&compacted, 1}));
+    // From the query a write began at; past the pool, or more than it
+    // holds, refused rather than read in part.
+    u64 second = 0;
+    REQUIRE(gfx::read_compacted_sizes(device, pool, {&second, 1}, 1));
+    CHECK(second == compacted);
+    u64 past[3] = {};
+    CHECK(!gfx::read_compacted_sizes(device, pool, {past, 1}, 2));
+    CHECK(!gfx::read_compacted_sizes(device, pool, {past, 3}));
     u64 timestamp = 0;
     CHECK_FALSE(gfx::read_timestamps(device, pool, {&timestamp, 1}));
     const u64 built = gfx::sizes(device, scene.bottom_desc()).structure;

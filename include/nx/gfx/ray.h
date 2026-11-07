@@ -178,10 +178,11 @@ void write_compacted_sizes(
     command_list &cmd,
     std::span<const acceleration_structure_handle> structures,
     query_pool_handle pool, u32 first = 0);
-/// Without waiting: false until the GPU has written every size asked for.
+/// Without waiting, the sizes of queries [first, first + out.size()): false
+/// until the GPU has written every one, and for a range past the pool.
 [[nodiscard]] bool read_compacted_sizes(const device &dev,
                                         query_pool_handle pool,
-                                        std::span<u64> out);
+                                        std::span<u64> out, u32 first = 0);
 /// Copies @p source (AccelerationStructureRead) into @p target
 /// (AccelerationStructureBuild), of the same kind and flags: compacted, for
 /// a target made with the size read back, or else whole.

@@ -287,6 +287,69 @@ TEST_CASE("gfx bvh: malformed blocks are refused") {
         gfx::bvh_error::BadLayout);
   CHECK(check([&](u8 *b) { node_at(b, 1)->parent = 5u; }) ==
         gfx::bvh_error::BadLayout);
+  // A node naming one child twice: the subtree it replaced is never walked,
+  // and a chain of them would walk a node many times over.
+  const auto *const root =
+      reinterpret_cast<const NxBvhNode *>(good.data() + header->nodes_offset);
+  REQUIRE(nx_bvh_child_count(root->meta) >= 2u);
+  REQUIRE(!nx_bvh_is_leaf(root->children.x));
+  REQUIRE(!nx_bvh_is_leaf(root->children.y));
+  CHECK(check([&](u8 *b) {
+          node_at(b, 0)->children.y = node_at(b, 0)->children.x;
+        }) == gfx::bvh_error::BadLayout);
+  // A child named again, nothing left unnamed and every triangle still
+  // covered once (two neighbouring leaves merged to free its slot): each walk
+  // visits it, and what is below it, twice.
+  bool doubled = false;
+  CHECK(check([&](u8 *b) {
+          for (u32 n = 0; n < header->node_count && !doubled; ++n) {
+            NxBvhNode &node = *node_at(b, n);
+            u32 *const words[4] = {&node.children.x, &node.children.y,
+                                   &node.children.z, &node.children.w};
+            const u32 count = nx_bvh_child_count(node.meta);
+            u32 inner = NX_BVH_NONE;
+            for (u32 c = 0; c < count; ++c)
+              if (!nx_bvh_is_leaf(*words[c]))
+                inner = *words[c];
+            if (inner == NX_BVH_NONE)
+              continue;
+            for (u32 a = 0; a < count && !doubled; ++a)
+              for (u32 z = 0; z < count && !doubled; ++z) {
+                const u32 wa = *words[a];
+                const u32 wz = *words[z];
+                if (a == z || !nx_bvh_is_leaf(wa) || !nx_bvh_is_leaf(wz) ||
+                    nx_bvh_leaf_first(wz) !=
+                        nx_bvh_leaf_first(wa) + nx_bvh_leaf_count(wa) ||
+                    nx_bvh_leaf_count(wa) + nx_bvh_leaf_count(wz) >
+                        NX_BVH_MAX_LEAF)
+                  continue;
+                *words[a] =
+                    NX_BVH_LEAF | nx_bvh_leaf_first(wa) |
+                    ((nx_bvh_leaf_count(wa) + nx_bvh_leaf_count(wz) - 1u)
+                     << NX_BVH_LEAF_COUNT_SHIFT);
+                *words[z] = inner;
+                doubled = true;
+              }
+          }
+        }) == gfx::bvh_error::BadLayout);
+  CHECK(doubled);
+  // A node's last child let go: no word names it, so its triangles, though
+  // its leaves still cover them, are never walked.
+  bool dropped = false;
+  CHECK(check([&](u8 *b) {
+          for (u32 n = 0; n < header->node_count && !dropped; ++n) {
+            NxBvhNode &node = *node_at(b, n);
+            u32 *const words[4] = {&node.children.x, &node.children.y,
+                                   &node.children.z, &node.children.w};
+            const u32 count = nx_bvh_child_count(node.meta);
+            if (count < 2 || nx_bvh_is_leaf(*words[count - 1]))
+              continue;
+            *words[count - 1] = NX_BVH_NONE;
+            node.meta = (node.meta & 0x00FFFFFFu) | ((count - 1u) << 24);
+            dropped = true;
+          }
+        }) == gfx::bvh_error::BadLayout);
+  CHECK(dropped);
   // A leaf past the triangles, and a leaf naming triangles another holds.
   const u32 last = header->node_count - 1;
   CHECK(check([&](u8 *b) {
@@ -433,6 +496,23 @@ TEST_CASE("gfx bvh: the nearest hit through a top level is the one every "
     return bottom < bottoms.size() ? view(bottoms[nx::cast<usize>(bottom)])
                                    : std::span<const u8>{};
   };
+  // Each trace takes its own kind of block only: a ray that meets the
+  // bottom level traced alone finds nothing with the kinds swapped.
+  {
+    gfx::bvh_ray ray;
+    ray.origin[2] = -40.0f;
+    gfx::bvh_hit alone;
+    bool met = false;
+    for (u32 r = 0; r < 64 && !met; ++r) {
+      ray.origin[0] = -3.0f + 0.1f * nx::cast<f32>(r);
+      met = gfx::trace_bvh(view(bottoms[0]), ray, alone);
+    }
+    REQUIRE(met);
+    gfx::bvh_hit swapped;
+    CHECK(!gfx::trace_bvh_scene(view(bottoms[0]), bottom_of, ray, 0xFFu,
+                                swapped));
+    CHECK(!gfx::trace_bvh(view(top_bytes), ray, swapped));
+  }
   for (const u32 mask : {0xFFu, 0x1u}) {
     Agreement agreement;
     Random rays(74 + mask);
@@ -562,4 +642,29 @@ TEST_CASE("gfx bvh: instances a top level cannot hold are refused, and so "
           reinterpret_cast<NxBvhInstance *>(b + header->primitives_offset)[3]
               .row2.y = std::numeric_limits<f32>::quiet_NaN();
         }) == gfx::bvh_error::BadLayout);
+  // Two neighbouring leaves made one naming two instances, covering the
+  // same: a shader enters one instance a leaf, so it is refused.
+  bool merged = false;
+  CHECK(check([&](u8 *b) {
+          auto *const nodes =
+              reinterpret_cast<NxBvhNode *>(b + header->nodes_offset);
+          for (u32 n = 0; n < header->node_count && !merged; ++n) {
+            NxBvhNode &node = nodes[n];
+            u32 *const words[4] = {&node.children.x, &node.children.y,
+                                   &node.children.z, &node.children.w};
+            const u32 count = nx_bvh_child_count(node.meta);
+            if (count < 2)
+              continue;
+            const u32 a = *words[count - 2];
+            const u32 z = *words[count - 1];
+            if (!nx_bvh_is_leaf(a) || !nx_bvh_is_leaf(z) ||
+                nx_bvh_leaf_first(z) != nx_bvh_leaf_first(a) + 1u)
+              continue;
+            *words[count - 2] = a | (1u << NX_BVH_LEAF_COUNT_SHIFT);
+            *words[count - 1] = NX_BVH_NONE;
+            node.meta = (node.meta & 0x00FFFFFFu) | ((count - 1u) << 24);
+            merged = true;
+          }
+        }) == gfx::bvh_error::BadLayout);
+  CHECK(merged);
 }

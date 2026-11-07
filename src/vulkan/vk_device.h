@@ -620,7 +620,7 @@ public:
       gfx::acceleration_structure_handle handle) noexcept;
   [[nodiscard]] gfx::query_pool_handle create_compacted_size_pool(u32 count);
   [[nodiscard]] bool read_compacted_sizes(gfx::query_pool_handle handle,
-                                          std::span<u64> out) const;
+                                          std::span<u64> out, u32 first) const;
   [[nodiscard]] const VulkanAccelerationStructure *acceleration_structure(
       gfx::acceleration_structure_handle handle) const noexcept {
     return m_acceleration_structures.try_get(handle);

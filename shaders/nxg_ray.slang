@@ -131,10 +131,11 @@ public struct NxSoftwareScene {
     }
 };
 
-/// Where a block's nodes and primitives lie.
+/// Where a block's nodes and primitives lie, and whether it is a top level.
 struct NxBvhBlock {
     NxPtr<NxBvhNode> nodes;
     uint64_t primitives;
+    bool top;
 };
 
 NxBvhBlock nx_bvh_block(uint64_t address) {
@@ -144,6 +145,7 @@ NxBvhBlock nx_bvh_block(uint64_t address) {
     NxBvhBlock block;
     block.nodes.value = address + uint64_t(read.nodes_offset);
     block.primitives = address + uint64_t(read.primitives_offset);
+    block.top = (read.flags & NX_BVH_TOP) != 0u;
     return block;
 }
 
@@ -283,6 +285,10 @@ public bool nx_trace<let Flags : uint, S : IRayShade>(NxSoftwareScene scene,
     }
 
     const NxBvhBlock top = nx_bvh_block(scene.address);
+    if (!top.top) {
+        shade.miss();
+        return false;
+    }
     NxRaySpace space = nx_ray_space(ray.origin, ray.direction);
     // The top level's leaves are instances, never triangles, so its boxes
     // alone need its space back: the shear is not kept live across a walk.
@@ -318,6 +324,10 @@ public bool nx_trace<let Flags : uint, S : IRayShade>(NxSoftwareScene scene,
                 if (((instance.custom_index_and_mask >> 24u) & mask) == 0u ||
                     depth + 2u > NX_BVH_STACK)
                     continue;
+                // A top level named as a bottom one is passed over.
+                const NxBvhBlock bottom = nx_bvh_block(instance.bottom_level);
+                if (bottom.top)
+                    continue;
                 instance_custom = instance.custom_index_and_mask & 0x00FFFFFFu;
                 instance_index = instance.flags & NX_BVH_INSTANCE_INDEX_MASK;
                 instance_flags = instance.flags >> 24u;
@@ -331,7 +341,7 @@ public bool nx_trace<let Flags : uint, S : IRayShade>(NxSoftwareScene scene,
                     float3(dot(instance.row0, direction),
                            dot(instance.row1, direction),
                            dot(instance.row2, direction)));
-                block = nx_bvh_block(instance.bottom_level);
+                block = bottom;
                 in_bottom = true;
                 stack[depth++] = NX_BVH_NONE;
                 stack[depth++] = 0u;

@@ -347,14 +347,17 @@ VulkanDevice::create_compacted_size_pool(const u32 count) {
 }
 
 bool VulkanDevice::read_compacted_sizes(const gfx::query_pool_handle handle,
-                                        const std::span<u64> out) const {
+                                        const std::span<u64> out,
+                                        const u32 first) const {
   const VulkanQueryPool *const queries = m_query_pools.try_get(handle);
   if (queries == nullptr || out.empty() ||
-      queries->type != VK_QUERY_TYPE_ACCELERATION_STRUCTURE_COMPACTED_SIZE_KHR)
+      queries->type !=
+          VK_QUERY_TYPE_ACCELERATION_STRUCTURE_COMPACTED_SIZE_KHR ||
+      first >= queries->count || out.size() > queries->count - first)
     return false;
-  const u32 count = nx::min(queries->count, nx::cast<u32>(out.size()));
+  const u32 count = nx::cast<u32>(out.size());
   return NX_VK_DEVICE_CHECK(*this, vkGetQueryPoolResults(
-                                       m_device, queries->pool, 0, count,
+                                       m_device, queries->pool, first, count,
                                        nx::cast<usize>(count) * sizeof(u64),
                                        out.data(), sizeof(u64),
                                        VK_QUERY_RESULT_64_BIT)) == VK_SUCCESS;

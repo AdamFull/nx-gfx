@@ -108,8 +108,9 @@ build_bvh_top(nx::thread_pool &pool, std::span<const bvh_instance> instances,
 
 /// Checks a block from anywhere, a file or a cook, before it is trusted: its
 /// header, every offset and count within @p bytes, nodes after their parents
-/// and in their levels, leaves within the triangles, finite corners. The
-/// header on success.
+/// and in their levels, each named by one child word, leaves within the
+/// triangles and covering each once (one instance a leaf in a top level),
+/// finite corners. The header on success.
 [[nodiscard]] nx::result<const NxBvhHeader *, bvh_error>
 validate_bvh(std::span<const u8> bytes) noexcept;
 
@@ -133,15 +134,17 @@ struct bvh_hit {
   u32 instance_index = 0;
 };
 
-/// The nearest triangle a ray meets in a validated block, every triangle
-/// opaque: the CPU reference the shader traversal is tested against.
+/// The nearest triangle a ray meets in a validated bottom block, every
+/// triangle opaque: the CPU reference the shader traversal is tested
+/// against. False for a top level.
 /// Watertight: a ray through an edge two triangles share meets one of them.
 [[nodiscard]] bool trace_bvh(std::span<const u8> bvh, const bvh_ray &ray,
                              bvh_hit &out) noexcept;
 
 /// The nearest triangle a ray meets through a validated top level, skipping
 /// instances whose mask shares no bit with @p mask; @p bottom_of gives the
-/// validated bottom level an instance's bottom_level names.
+/// validated bottom level an instance's bottom_level names. False for a
+/// bottom block; an instance naming a top level is skipped.
 [[nodiscard]] bool
 trace_bvh_scene(std::span<const u8> top,
                 nx::function_ref<std::span<const u8>(u64)> bottom_of,

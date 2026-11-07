@@ -327,7 +327,10 @@ void expand(const nx::vector<Binary> &nodes, const u32 slot, Wide &wide) {
 
 /// Quantizes @p children's boxes on a grid from @p box's low corner, each
 /// axis's step the smallest power of two that holds them all: every decoded
-/// box holds its child's.
+/// box holds its child's. Each byte is the one answer (the last whose
+/// decoded corner is at or below a low side, the first at or above a high
+/// one) and the search starts below any estimate's rounding, so the GPU
+/// refit (nxg_bvh), in float alone, writes the same bytes.
 void quantize(const Box &box, const Box *const children, const u32 count,
               NxBvhNode &out) {
   u32 meta = count << 24;
@@ -339,7 +342,7 @@ void quantize(const Box &box, const Box *const children, const u32 count,
     i32 biased = 1;
     if (extent > 0.0) {
       const i32 e = nx::cast<i32>(std::ceil(std::log2(extent / 255.0)));
-      biased = std::clamp(e + 127, 1, 254);
+      biased = std::clamp(e + 127 - 2, 1, 254);
     }
     for (;; ++biased) {
       const f32 step = step_of(nx::cast<u32>(biased));
@@ -351,14 +354,14 @@ void quantize(const Box &box, const Box *const children, const u32 count,
         const f32 hi = children[c].hi[axis];
         f64 guess = std::floor((f64{lo} - f64{origin}) / f64{step});
         u32 qlo = nx::cast<u32>(std::clamp(guess, 0.0, 255.0));
+        while (qlo < 255 && decode(origin, qlo + 1, step) <= lo)
+          ++qlo;
         while (qlo > 0 && decode(origin, qlo, step) > lo)
           --qlo;
         guess = std::ceil((f64{hi} - f64{origin}) / f64{step});
-        if (guess > 255.0) {
-          fits = false;
-          break;
-        }
-        u32 qhi = std::max(qlo, nx::cast<u32>(std::max(guess, 0.0)));
+        u32 qhi = nx::cast<u32>(std::clamp(guess, nx::cast<f64>(qlo), 255.0));
+        while (qhi > qlo && decode(origin, qhi - 1, step) >= hi)
+          --qhi;
         while (qhi <= 255 && decode(origin, qhi, step) < hi)
           ++qhi;
         if (qhi > 255) {
@@ -887,6 +890,9 @@ validate_bvh(const std::span<const u8> bytes) noexcept {
   const auto seen = [&](const u64 p) {
     return (covered[nx::cast<usize>(p / 64)] >> (p % 64)) & 1u;
   };
+  // Each node but the root named by exactly one child word, so every node is
+  // reached once and no walk visits one twice.
+  nx::vector<u64> named(nx::cast<usize>((nodes + 63) / 64), 0);
   u64 level = 0;
   for (u32 n = 0; n < nodes; ++n) {
     while (n >= level_start[level + 1])
@@ -922,7 +928,8 @@ validate_bvh(const std::span<const u8> bytes) noexcept {
       if (nx_bvh_is_leaf(word)) {
         const u64 first = nx_bvh_leaf_first(word);
         const u64 leaf = nx_bvh_leaf_count(word);
-        if (first + leaf > primitives)
+        // A shader enters one instance a leaf.
+        if (first + leaf > primitives || (top && leaf != 1))
           return nx::err(bvh_error::BadLayout);
         for (u64 p = first; p < first + leaf; ++p) {
           if (seen(p))
@@ -933,10 +940,15 @@ validate_bvh(const std::span<const u8> bytes) noexcept {
       }
       if (word <= n || word >= nodes || word < level_start[level + 1] ||
           (level + 2 <= levels && word >= level_start[level + 2]) ||
-          (level + 1 >= levels) || node[word].parent != n)
+          (level + 1 >= levels) || node[word].parent != n ||
+          ((named[word / 64] >> (word % 64)) & 1u) != 0)
         return nx::err(bvh_error::BadLayout);
+      named[word / 64] |= u64{1} << (word % 64);
     }
   }
+  for (u32 n = 1; n < nodes; ++n)
+    if (((named[n / 64] >> (n % 64)) & 1u) == 0)
+      return nx::err(bvh_error::BadLayout);
   const u8 *const records = bytes.data() + primitives_offset;
   for (u64 p = 0; p < primitives; ++p) {
     if (!seen(p))
@@ -1107,7 +1119,9 @@ void test_triangles(const u8 *const block, const Walk &ray, f32 &best,
 
 bool trace_bvh(const std::span<const u8> bvh, const bvh_ray &ray,
                bvh_hit &out) noexcept {
-  if (bvh.size() < sizeof(NxBvhHeader))
+  if (bvh.size() < sizeof(NxBvhHeader) ||
+      (reinterpret_cast<const NxBvhHeader *>(bvh.data())->flags & NX_BVH_TOP) !=
+          0)
     return false;
   const Walk walked = walk_of(ray.origin, ray.direction, ray.tmin);
   f32 best = ray.tmax;
@@ -1125,6 +1139,8 @@ bool trace_bvh_scene(const std::span<const u8> top,
   if (top.size() < sizeof(NxBvhHeader))
     return false;
   const auto *const header = reinterpret_cast<const NxBvhHeader *>(top.data());
+  if ((header->flags & NX_BVH_TOP) == 0)
+    return false;
   const auto *const instances = reinterpret_cast<const NxBvhInstance *>(
       top.data() + header->primitives_offset);
   const Walk world = walk_of(ray.origin, ray.direction, ray.tmin);
@@ -1136,7 +1152,9 @@ bool trace_bvh_scene(const std::span<const u8> top,
       if (((instance.custom_index_and_mask >> 24) & mask) == 0)
         continue;
       const std::span<const u8> bottom = bottom_of(instance.bottom_level);
-      if (bottom.size() < sizeof(NxBvhHeader))
+      if (bottom.size() < sizeof(NxBvhHeader) ||
+          (reinterpret_cast<const NxBvhHeader *>(bottom.data())->flags &
+           NX_BVH_TOP) != 0)
         continue;
       // Into the instance's space, the direction left unnormalized so a
       // distance along it is the same in both.

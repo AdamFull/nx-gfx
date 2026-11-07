@@ -3,20 +3,23 @@
 // writes the entry points, one thread a triangle for
 // nx_bvh_refit_triangle, then one dispatch a level, deepest first, one thread
 // a node for nx_bvh_refit_node, a barrier on the block between each. The
-// block must have been built with bvh_options::keep_bounds: a quantized box
-// cannot be refitted from quantized children, so each node's exact box is
-// read and rewritten.
+// block must have been built with bvh_options::keep_bounds, as a quantized
+// box cannot be refitted from quantized children, so each node's exact box
+// is read and rewritten; one without, or a top level, is left alone.
 module nxg_bvh;
 
 __exported import nxg_ray_layout;
 import nxg_ptr;
 
-/// The parts of a block a refit reads and writes.
+/// The parts of a block a refit reads and writes; `refittable` false for a
+/// top level or a block without each node's exact bounds, which a refit
+/// leaves alone.
 struct NxBvhParts {
     uint64_t header;
     NxPtr<NxBvhNode> nodes;
     NxPtr<NxBvhTriangle> triangles;
     NxPtr<NxBvhBounds> bounds;
+    bool refittable;
 };
 
 NxBvhParts nx_bvh_parts(uint64_t block) {
@@ -28,6 +31,8 @@ NxBvhParts nx_bvh_parts(uint64_t block) {
     parts.nodes.value = block + uint64_t(read.nodes_offset);
     parts.triangles.value = block + uint64_t(read.primitives_offset);
     parts.bounds.value = block + uint64_t(read.bounds_offset);
+    parts.refittable = (read.flags & (NX_BVH_HAS_BOUNDS | NX_BVH_TOP)) ==
+                       NX_BVH_HAS_BOUNDS;
     return parts;
 }
 
@@ -38,6 +43,8 @@ public void nx_bvh_refit_triangle(uint64_t block,
                                   NxPtr<NxBvhRefitGeometry> geometries,
                                   uint record) {
     const NxBvhParts parts = nx_bvh_parts(block);
+    if (!parts.refittable)
+        return;
     NxBvhTriangle triangle = parts.triangles.load(record);
     const NxBvhRefitGeometry geometry =
         geometries.load(asuint(triangle.v1.w));
@@ -72,6 +79,8 @@ float nx_bvh_decode(float origin, uint q, float step) {
 /// into the header too.
 public void nx_bvh_refit_node(uint64_t block, uint node_index) {
     const NxBvhParts parts = nx_bvh_parts(block);
+    if (!parts.refittable)
+        return;
     NxBvhNode node = parts.nodes.load(node_index);
     const uint count = nx_bvh_child_count(node.meta);
     const uint words[4] = {node.children.x, node.children.y, node.children.z,
@@ -111,9 +120,11 @@ public void nx_bvh_refit_node(uint64_t block, uint node_index) {
     for (uint axis = 0u; axis < 3u; ++axis) {
         const float origin = lo[axis];
         const float extent = hi[axis] - origin;
+        // Two below the estimate, which float rounding can put one above the
+        // true step, and the bytes the one answer each: as the CPU builds.
         int biased = 1;
         if (extent > 0.0)
-            biased = clamp(int(ceil(log2(extent / 255.0))) + 127, 1, 254);
+            biased = clamp(int(ceil(log2(extent / 255.0))) + 127 - 2, 1, 254);
         for (; biased <= 254; ++biased) {
             const float step = asfloat(uint(biased) << 23u);
             bool fits = true;
@@ -123,14 +134,14 @@ public void nx_bvh_refit_node(uint64_t block, uint node_index) {
                 const float clo = child_lo[c][axis];
                 const float chi = child_hi[c][axis];
                 uint qlo = uint(clamp(floor((clo - origin) / step), 0.0, 255.0));
+                while (qlo < 255u && nx_bvh_decode(origin, qlo + 1u, step) <= clo)
+                    ++qlo;
                 while (qlo > 0u && nx_bvh_decode(origin, qlo, step) > clo)
                     --qlo;
                 const float guess = ceil((chi - origin) / step);
-                if (guess > 255.0) {
-                    fits = false;
-                    break;
-                }
-                uint qhi = max(qlo, uint(max(guess, 0.0)));
+                uint qhi = uint(clamp(guess, float(qlo), 255.0));
+                while (qhi > qlo && nx_bvh_decode(origin, qhi - 1u, step) >= chi)
+                    --qhi;
                 while (qhi <= 255u && nx_bvh_decode(origin, qhi, step) < chi)
                     ++qhi;
                 if (qhi > 255u) {
