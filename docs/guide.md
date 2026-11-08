@@ -364,7 +364,12 @@ variant needs no ray-query capability and compiles for Metal. The walk keeps
 one stack of `NX_BVH_STACK` entries for both levels and drops what does not
 fit, its inner nodes in a loop of their own so a warp's lanes walking them
 step together. A node's four children are tested in registers, one
-multiply-add a slab, and pushed nearest first through a sorting network, or in the node's
+multiply-add a slab, each slab's near and far bytes picked once a node by
+the sign of the ray's direction rather than sorted for each child (6 to 9%
+off the ray light on an RTX 4060, where a slab's planes taken in
+the ray's dominant axis's units, as Friederichs et al. 2025 do, and an
+exact byte-to-float trick in place of the conversion were each slower);
+they are pushed nearest first through a sorting network, or in the node's
 own order for `NX_RAY_FIRST_HIT`, which stops at whatever it meets; the top
 level keeps only its ray's reciprocal across an instance, as its leaves are
 never triangles. Its triangle test is watertight in float alone, without

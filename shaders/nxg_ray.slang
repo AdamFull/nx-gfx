@@ -323,6 +323,14 @@ public bool nx_trace<let Flags : uint, S : IRayShade>(NxSoftwareScene scene,
             // multiply-add a slab.
             const float3 scale = step * space.inverse;
             const float3 offset = (origin - space.origin) * space.inverse;
+            // A slab's near plane is its low byte where the ray runs up the
+            // axis and its high one where it runs down, picked once a node
+            // rather than sorted for each child.
+            const bool3 down = space.inverse < 0.0;
+            const uint3 lo = uint3(node.lo_x, node.lo_y, node.lo_z);
+            const uint3 hi = uint3(node.hi_x, node.hi_y, node.hi_z);
+            const uint3 near_bytes = select(down, hi, lo);
+            const uint3 far_bytes = select(down, lo, hi);
             // Each child's near distance, a missed one's infinite; unrolled and
             // ordered in registers, as an array indexed by a loop lives in
             // memory.
@@ -331,16 +339,16 @@ public bool nx_trace<let Flags : uint, S : IRayShade>(NxSoftwareScene scene,
             for (uint c = 0u; c < 4u; ++c) {
                 if (c >= count)
                     continue;
-                const float3 t0 = float3(float(nx_bvh_byte(node.lo_x, c)),
-                                         float(nx_bvh_byte(node.lo_y, c)),
-                                         float(nx_bvh_byte(node.lo_z, c))) * scale +
-                                  offset;
-                const float3 t1 = float3(float(nx_bvh_byte(node.hi_x, c)),
-                                         float(nx_bvh_byte(node.hi_y, c)),
-                                         float(nx_bvh_byte(node.hi_z, c))) * scale +
-                                  offset;
-                const float3 nearest = min(t0, t1);
-                const float3 farthest = max(t0, t1);
+                const float3 nearest =
+                    float3(float(nx_bvh_byte(near_bytes.x, c)),
+                           float(nx_bvh_byte(near_bytes.y, c)),
+                           float(nx_bvh_byte(near_bytes.z, c))) * scale +
+                    offset;
+                const float3 farthest =
+                    float3(float(nx_bvh_byte(far_bytes.x, c)),
+                           float(nx_bvh_byte(far_bytes.y, c)),
+                           float(nx_bvh_byte(far_bytes.z, c))) * scale +
+                    offset;
                 const float near_t =
                     max(max(nearest.x, nearest.y), max(nearest.z, ray.tmin));
                 const float far_t =
