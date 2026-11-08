@@ -395,7 +395,11 @@ writes 16 at a time; that is why `NxBvhBounds` is padded to 32.
 
 A top level can also be built on the GPU, through `nxg_bvh`'s `nx_bvh_top_`
 passes over an `NxBvhTopBuild`: a linear BVH (Karras), the instances
-ordered by the Morton code of their boxes' centres, the binary tree split
+ordered by the Morton code of their boxes' centres, one scale for all three
+axes (the centres' longest extent), and those whose box is half that extent
+or more ordered before the rest, so the tree splits a floor or a terrain
+off at its top rather than spreading its box over the small instances its
+centre falls among; the binary tree split
 where the codes first differ, each internal node's box the union its
 leaves grow into it with atomics, and a 4-wide node for each binary node at
 an even depth, over its grandchildren, quantized as the refit quantizes.

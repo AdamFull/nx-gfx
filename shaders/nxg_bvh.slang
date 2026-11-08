@@ -206,11 +206,11 @@ public void nx_bvh_refit_node(uint64_t block, uint node_index) {
 // nx_bvh_top_split over count - 1 (none for one instance),
 // nx_bvh_top_grow over count, nx_bvh_top_nodes over max(count - 1, 1). A
 // linear BVH (Karras): the instances ordered by the Morton code of their
-// boxes' centres, the binary tree over that order split where the codes
-// first differ, each internal node's box the union its leaves grow into it,
-// and a 4-wide node for each binary node at an even depth, its children its
-// grandchildren. Node 0 is the root; the others are in the order they were
-// made, which a trace does not need.
+// boxes' centres, the large ones first, the binary tree over that order
+// split where the codes first differ, each internal node's box the union its
+// leaves grow into it, and a 4-wide node for each binary node at an even
+// depth, its children its grandchildren. Node 0 is the root; the others are
+// in the order they were made, which a trace does not need.
 
 /// An order-preserving word of @p f: one float is less than another exactly
 /// where its word is, so atomics keep a box's extremes.
@@ -358,7 +358,8 @@ uint nx_bvh_spread(uint v) {
 }
 
 /// Key @p i: input @p i's centre's Morton code within the centres' bounds,
-/// and its place; past the inputs all ones, which sort last.
+/// under a bit set for all but the large, and its place; past the inputs all
+/// ones, which sort last.
 public void nx_bvh_top_morton(NxBvhTopBuild b, uint i) {
     const NxBvhTopParts p = nx_bvh_top_parts(b);
     if (i >= b.count) {
@@ -375,9 +376,19 @@ public void nx_bvh_top_morton(NxBvhTopBuild b, uint i) {
         low[a] = nx_bvh_order_float(p.state.load(a));
         high[a] = nx_bvh_order_float(p.state.load(3u + a));
     }
-    const float3 unit = saturate((middle - low) / max(high - low, float3(1e-30)));
+    // One scale for all three axes, the bounds' longest: a flat scene's
+    // thin axis spread over all its bits splits the tree along it first.
+    const float3 extent = high - low;
+    const float longest = max(max(extent.x, extent.y), extent.z);
+    const float3 unit = saturate((middle - low) / max(longest, 1e-30));
     const uint3 q = min(uint3(unit * 1024.0), uint3(1023u));
-    const uint code = (nx_bvh_spread(q.x) << 2u) | (nx_bvh_spread(q.y) << 1u) |
+    // An instance half the scene's size or more is ordered before the rest
+    // (bit 30 clear), so the tree splits it off at the top rather than
+    // spreading its box over the small ones its centre falls among.
+    const float3 size = hi - lo;
+    const bool large = max(max(size.x, size.y), size.z) >= 0.5 * longest;
+    const uint code = (large ? 0u : 0x40000000u) |
+                      (nx_bvh_spread(q.x) << 2u) | (nx_bvh_spread(q.y) << 1u) |
                       nx_bvh_spread(q.z);
     p.keys.store(i, uint2(code, i));
 }

@@ -1171,7 +1171,8 @@ struct TopBuild {
         gfx::create_buffer(device, {.name = "top block",
                                     .size = layout.block,
                                     .usage = gfx::buffer_usage::Storage |
-                                             gfx::buffer_usage::DeviceAddress});
+                                             gfx::buffer_usage::DeviceAddress |
+                                             gfx::buffer_usage::CopySrc});
     bool built = false;
     if (inputs.valid() && scratch.valid() && block.valid()) {
       gfx::wait_upload(
@@ -1228,6 +1229,34 @@ struct TopBuild {
       return {};
     }
     return block;
+  }
+
+  /// The first @p size bytes of @p block, as build left it; empty where the
+  /// copy failed.
+  [[nodiscard]] nx::blob<u8> read(const gfx::buffer_handle block,
+                                  const u64 size) {
+    nx::blob<u8> out;
+    const gfx::buffer_handle readback =
+        gfx::create_buffer(device, {.name = "top read",
+                                    .size = size,
+                                    .usage = gfx::buffer_usage::CopyDst,
+                                    .memory = gfx::memory_usage::Readback,
+                                    .persistently_mapped = true});
+    gfx::command_list *cmd =
+        readback.valid() ? gfx::begin_headless_frame(device) : nullptr;
+    if (cmd != nullptr) {
+      transition(*cmd, block, state::ShaderReadOnly, state::CopySrc);
+      transition(*cmd, readback, state::Undefined, state::CopyDst);
+      if (gfx::copy_buffer(*cmd, block, 0, readback, 0, size) &&
+          gfx::end_headless_frame(device)) {
+        gfx::wait_idle(device);
+        out = nx::blob<u8>(nx::cast<usize>(size));
+        std::memcpy(out.data(), gfx::buffer_mapped(device, readback),
+                    out.size());
+      }
+    }
+    gfx::destroy_buffer(device, readback);
+    return out;
   }
 };
 
@@ -1317,6 +1346,67 @@ TEST_CASE("gfx bvh: a top level built on the GPU meets what the one built "
     }
     gfx::destroy_buffer(device, hits);
     gfx::destroy_buffer(device, rays);
+  }
+  gfx::wait_idle(device);
+  CHECK(fixture.validation_errors() == 0u);
+}
+
+TEST_CASE("gfx bvh: a top level built on the GPU holds an instance half the "
+          "scene's size or more right under its root") {
+  RayFixture fixture;
+  if (!fixture.ready)
+    SKIP("no usable device");
+  gfx::device &device = fixture.device;
+  {
+    TopBuild top(device);
+    if (!top.ready())
+      SKIP("test shaders are not built in this configuration");
+    // A floor under a grid of small squares at heights of their own, its
+    // centre among theirs: by its centre alone it would sort into the middle
+    // of theirs.
+    nx::vector<gfx::bvh_instance> instances;
+    const auto add = [&](const f32 x, const f32 y, const f32 z, const f32 s) {
+      gfx::bvh_instance out{};
+      out.instance.row0 = {s, 0, 0, x};
+      out.instance.row1 = {0, s, 0, y};
+      out.instance.row2 = {0, 0, s, z};
+      out.instance.custom_index_and_mask =
+          nx::cast<u32>(instances.size()) | (0xFFu << 24);
+      out.bounds = {0, 0, 0, 1, 1, 0};
+      instances.push_back(out);
+    };
+    nx::gfx::test::Random random(31);
+    for (u32 y = 0; y < 8; ++y)
+      for (u32 x = 0; x < 16; ++x) {
+        if (x == 8 && y == 4)
+          add(-4.0f, -4.0f, 0.5f, 8.0f);
+        add(-6.0f + 0.75f * nx::cast<f32>(x), -3.0f + 0.75f * nx::cast<f32>(y),
+            random.uniform(0.0f, 1.0f), 0.5f);
+      }
+    const u32 floor = 4 * 16 + 8;
+    REQUIRE(instances[floor].instance.row0.x == 8.0f);
+    const gfx::bvh_top_gpu_layout layout =
+        gfx::bvh_top_gpu_layout_of(nx::cast<u32>(instances.size()));
+    const gfx::buffer_handle block = top.build(instances);
+    REQUIRE(block.valid());
+    const nx::blob<u8> bytes = top.read(block, layout.block);
+    gfx::destroy_buffer(device, block);
+    REQUIRE(bytes.size() == layout.block);
+    const auto *const header =
+        reinterpret_cast<const NxBvhHeader *>(bytes.data());
+    const auto *const root = reinterpret_cast<const NxBvhNode *>(
+        bytes.data() + header->nodes_offset);
+    const auto *const records = reinterpret_cast<const NxBvhInstance *>(
+        bytes.data() + header->primitives_offset);
+    const u32 words[4] = {root->children.x, root->children.y, root->children.z,
+                          root->children.w};
+    bool under_root = false;
+    for (u32 c = 0; c < nx_bvh_child_count(root->meta); ++c)
+      if (nx_bvh_is_leaf(words[c]) &&
+          (records[nx_bvh_leaf_first(words[c])].custom_index_and_mask &
+           0x00FFFFFFu) == floor)
+        under_root = true;
+    CHECK(under_root);
   }
   gfx::wait_idle(device);
   CHECK(fixture.validation_errors() == 0u);
