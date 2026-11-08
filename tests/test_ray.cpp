@@ -1645,6 +1645,132 @@ TEST_CASE("gfx bvh refit: a block whose vertices did not move refits to the "
   CHECK(fixture.validation_errors() == 0u);
 }
 
+TEST_CASE("gfx bvh refit: a refit on the GPU leaves a block it cannot refit "
+          "as it was: one without each node's bounds, and a top level") {
+  RayFixture fixture;
+  if (!fixture.ready)
+    SKIP("no usable device");
+  gfx::device &device = fixture.device;
+  {
+    Refit refit(device);
+    if (!refit.ready())
+      SKIP("test shaders are not built in this configuration");
+    const nx::gfx::test::Soup soup = nx::gfx::test::make_soup(2000, 131);
+    const nx::gfx::test::Soup shifted = moved(soup);
+    const gfx::bvh_geometry geometry = nx::gfx::test::geometry_of(soup);
+    // Built without bounds: its vertices moved, nothing is rewritten.
+    auto boundless = gfx::build_bvh_here({&geometry, 1});
+    REQUIRE(boundless.has_value());
+    const nx::blob<u8> &block = boundless.value().bytes;
+    const nx::blob<u8> refitted = refit.run(block, {&shifted, 1});
+    REQUIRE(refitted.size() == block.size());
+    CHECK(std::memcmp(refitted.data(), block.data(), block.size()) == 0);
+
+    // A top level, its records instances: left alone too.
+    gfx::bvh_instance instance{};
+    instance.instance.row0 = {1, 0, 0, 0};
+    instance.instance.row1 = {0, 1, 0, 0};
+    instance.instance.row2 = {0, 0, 1, 0};
+    instance.instance.custom_index_and_mask = 0xFFu << 24;
+    instance.instance.bottom_level = 0;
+    const auto *const header =
+        reinterpret_cast<const NxBvhHeader *>(block.data());
+    instance.bounds = {header->lo_x, header->lo_y, header->lo_z,
+                       header->hi_x, header->hi_y, header->hi_z};
+    const gfx::bvh_instance instances[] = {instance, instance, instance};
+    auto top = gfx::build_bvh_top_here(instances);
+    REQUIRE(top.has_value());
+    const nx::blob<u8> &top_block = top.value().bytes;
+    const nx::blob<u8> top_refitted = refit.run(top_block, {&shifted, 1});
+    REQUIRE(top_refitted.size() == top_block.size());
+    CHECK(std::memcmp(top_refitted.data(), top_block.data(),
+                      top_block.size()) == 0);
+  }
+  gfx::wait_idle(device);
+  CHECK(fixture.validation_errors() == 0u);
+}
+
+TEST_CASE("gfx ray: the software walk on the GPU meets nothing through a "
+          "block that is no top level, and passes over an instance naming a "
+          "top level") {
+  RayFixture fixture;
+  if (!fixture.ready)
+    SKIP("no usable device");
+  gfx::device &device = fixture.device;
+  {
+    ParityShader software_shader(device, "ray_scene_software");
+    if (!software_shader.ready())
+      SKIP("test shaders are not built in this configuration");
+    const nx::vector<float4> ray_data = parity_rays();
+    const gfx::buffer_handle rays =
+        gfx::create_buffer(device, {.name = "kind rays",
+                                    .size = ray_data.size() * sizeof(float4),
+                                    .usage = gfx::buffer_usage::Storage |
+                                             gfx::buffer_usage::DeviceAddress |
+                                             gfx::buffer_usage::CopyDst});
+    gfx::wait_upload(device,
+                     gfx::upload_buffer(device, rays, 0, bytes_of_all(ray_data),
+                                        state::ShaderReadOnly));
+    const gfx::buffer_handle hits =
+        gfx::create_buffer(device, {.name = "kind hits",
+                                    .size = PARITY_RAYS * 2 * sizeof(float4),
+                                    .usage = gfx::buffer_usage::Storage |
+                                             gfx::buffer_usage::DeviceAddress,
+                                    .memory = gfx::memory_usage::Readback,
+                                    .persistently_mapped = true});
+    REQUIRE(rays.valid());
+    REQUIRE(hits.valid());
+    ParityScene scene(device, true);
+    REQUIRE(scene.software_top.size() > 0);
+    const auto hits_through = [&](const u64 address) {
+      const nx::vector<Met> met = run_parity(
+          device, nullptr, software_shader.main, address, rays, hits, 0.0f);
+      REQUIRE(met.size() == PARITY_RAYS);
+      u32 count = 0;
+      for (const Met &m : met)
+        count += m.hit ? 1u : 0u;
+      return count;
+    };
+    const u64 top = gfx::buffer_address(device, scene.software_top_buffer);
+    // The scene's instances again, each naming the top level as its bottom.
+    nx::vector<gfx::bvh_instance> naming = scene.software;
+    for (gfx::bvh_instance &instance : naming)
+      instance.instance.bottom_level = top;
+    auto nested = gfx::build_bvh_top_here(naming);
+    REQUIRE(nested.has_value());
+    const nx::blob<u8> &nested_bytes = nested.value().bytes;
+    const gfx::buffer_handle nested_buffer =
+        gfx::create_buffer(device, {.name = "kind nested top",
+                                    .size = nested_bytes.size(),
+                                    .usage = gfx::buffer_usage::Storage |
+                                             gfx::buffer_usage::DeviceAddress |
+                                             gfx::buffer_usage::CopyDst});
+    REQUIRE(nested_buffer.valid());
+    gfx::wait_upload(
+        device, gfx::upload_buffer(device, nested_buffer, 0,
+                                   {nested_bytes.data(), nested_bytes.size()},
+                                   state::ShaderReadOnly));
+
+    const u32 through_top = hits_through(top);
+    const u32 through_bottom =
+        hits_through(gfx::buffer_address(device, scene.levels[0].block_buffer));
+    const u32 through_nested =
+        hits_through(gfx::buffer_address(device, nested_buffer));
+    std::printf("bvh kinds: of %u rays, %u hit through the top level, %u "
+                "through a bottom level as the scene, %u through instances "
+                "naming a top level\n",
+                PARITY_RAYS, through_top, through_bottom, through_nested);
+    CHECK(through_top * 10u > PARITY_RAYS);
+    CHECK(through_bottom == 0u);
+    CHECK(through_nested == 0u);
+    gfx::destroy_buffer(device, nested_buffer);
+    gfx::destroy_buffer(device, hits);
+    gfx::destroy_buffer(device, rays);
+  }
+  gfx::wait_idle(device);
+  CHECK(fixture.validation_errors() == 0u);
+}
+
 TEST_CASE("gfx ray: the software walk on the GPU is watertight: a ray through "
           "an edge two triangles share meets one of them") {
   RayFixture fixture;
