@@ -240,6 +240,7 @@ bool VulkanDevice::create_pipeline_cache(const nx::string_view path) {
   set_object_name(vk_handle_value(m_pipeline_cache),
                   VK_OBJECT_TYPE_PIPELINE_CACHE, "pipeline cache");
 
+  m_pipeline_cache_saved_size = initial.size();
   if (initial.size())
     nx::logd(nx::log::rhi, "pipeline cache: loaded {} bytes", initial.size());
   return true;
@@ -273,6 +274,10 @@ bool VulkanDevice::save_pipeline_cache() noexcept {
           VK_SUCCESS ||
       size == 0)
     return false;
+  // A cache only grows, so one the size of what the file holds has nothing
+  // the file lacks; rewriting a large cache on every device's exit is slow.
+  if (size == m_pipeline_cache_saved_size)
+    return true;
   nx::blob<u8> data(size);
   if (NX_VK_DEVICE_CHECK(*this, vkGetPipelineCacheData(m_device, snapshot,
                                                        &size, data.data())) !=
@@ -284,6 +289,7 @@ bool VulkanDevice::save_pipeline_cache() noexcept {
              m_pipeline_cache_path);
     return false;
   }
+  m_pipeline_cache_saved_size = size;
   nx::logd(nx::log::rhi, "pipeline cache: saved {} bytes", size);
   return true;
 }

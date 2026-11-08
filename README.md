@@ -93,6 +93,9 @@ compiles with the flags the library is validated with:
 spirv_1_3`, or `-target metallib -DNX_TARGET_METAL=1` on Apple, then runs
 each SPIR-V module through `nx::gfx::normalize_spirv` with the `nx_gfx_spirv`
 host tool (`NX_GFX_SPIRV_TOOL` names a host build when cross-compiling).
+slangc and the tool are two build steps: slangc reruns only when a source its
+depfile names changes, and relinking `nx_gfx_spirv` reruns just the
+normalization.
 `NX_GFX_SHADER_INCLUDE_DIRS` is the include path for a consumer's own
 pipeline, which calls `normalize_spirv` itself; the guide says why.
 

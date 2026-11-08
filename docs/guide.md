@@ -181,7 +181,10 @@ create: a caller that wants one compiles the job where it stands. Debug names
 are not part of a pipeline's identity.
 
 `device_desc::pipeline_cache_path` is where the driver's cache (Vulkan) or
-binary archive (Metal) lives between runs; `save_pipeline_cache` writes it.
+binary archive (Metal) lives between runs; `save_pipeline_cache` writes it,
+as destroying the device does. On Vulkan a cache the size of what was last
+loaded or saved is not written again: a cache only grows, so it holds nothing
+new.
 
 ## Frames and swapchains
 

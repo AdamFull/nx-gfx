@@ -948,6 +948,7 @@ private:
   mutable nx::mutex m_pipeline_cache_lock;
   nx::workload_tracker m_pipeline_compile_workload{"pipeline::compile"};
   nx::string m_pipeline_cache_path;
+  usize m_pipeline_cache_saved_size = 0;
 
   VkSemaphore m_timeline = VK_NULL_HANDLE;
   u64 m_timeline_value = 0;

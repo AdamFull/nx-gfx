@@ -41,27 +41,37 @@ function(nx_gfx_compile_slang target out_dir include_dirs)
         endif ()
     endif ()
 
+    # slangc depends only on the sources its depfile names; normalizing is a
+    # second command, so relinking nx_gfx_spirv after an edit to a library it
+    # links reruns that one and never slangc.
     set(_outputs "")
+    set(_raw_dir "${CMAKE_CURRENT_BINARY_DIR}/slangc")
     foreach (_src ${ARGN})
         get_filename_component(_name "${_src}" NAME_WE)
         set(_out "${out_dir}/${_name}.${_ext}")
         set(_refl "${out_dir}/${_name}.refl.json")
         set(_dep "${CMAKE_CURRENT_BINARY_DIR}/${_name}.${_ext}.d")
-        set(_normalize_args "")
+        set(_slang_out "${_out}")
         if (_normalize)
-            set(_normalize_args "${_out}" "${_out}")
+            set(_slang_out "${_raw_dir}/${_name}.${_ext}")
         endif ()
         add_custom_command(
-                OUTPUT "${_out}" "${_refl}"
-                COMMAND "${CMAKE_COMMAND}" -E make_directory "${out_dir}"
+                OUTPUT "${_slang_out}" "${_refl}"
+                COMMAND "${CMAKE_COMMAND}" -E make_directory "${out_dir}" "${_raw_dir}"
                 COMMAND "${NX_SLANGC}" "${_src}" ${_target_args} ${_include_args}
-                -o "${_out}" -reflection-json "${_refl}" -depfile "${_dep}"
-                ${_normalize} ${_normalize_args}
+                -o "${_slang_out}" -reflection-json "${_refl}" -depfile "${_dep}"
                 MAIN_DEPENDENCY "${_src}"
-                DEPENDS ${_normalize_dep}
                 DEPFILE "${_dep}"
                 COMMENT "slangc ${_name}.slang -> ${_name}.${_ext} + reflection"
                 VERBATIM)
+        if (_normalize)
+            add_custom_command(
+                    OUTPUT "${_out}"
+                    ${_normalize} "${_slang_out}" "${_out}"
+                    DEPENDS "${_slang_out}" ${_normalize_dep}
+                    COMMENT "normalize ${_name}.${_ext}"
+                    VERBATIM)
+        endif ()
         list(APPEND _outputs "${_out}" "${_refl}")
     endforeach ()
     add_custom_target(${target} DEPENDS ${_outputs})
