@@ -141,8 +141,12 @@ VkResult vk_report(const VkResult result, const char *call, const char *file,
       result == VK_NOT_READY || result == VK_TIMEOUT)
     return result;
 
-  nx::loge(nx::log::rhi, "{} failed: {} ({}:{})", call, vk_result_string(result),
-           file, line);
+  if (call != nullptr && file != nullptr)
+    nx::loge(nx::log::rhi, "{} failed: {} ({}:{})", call,
+             vk_result_string(result), file, line);
+  else
+    nx::loge(nx::log::rhi, "a Vulkan call failed: {} (line {})",
+             vk_result_string(result), line);
   return result;
 }
 

@@ -3,6 +3,7 @@
 #include "core/foundation/core/foundation.h"
 #include "nx/gfx/gfx.h"
 #include "nx/gfx/types.h"
+#include "nx/gfx/vulkan.h"
 
 #include <volk.h>
 
@@ -29,17 +30,16 @@ VkResult vk_report(VkResult result, const char *call, const char *file,
 /// Checks a Vulkan call, logging on failure. Evaluates the expression exactly
 /// once. Use NX_VK_TRY when the caller can recover; this one only reports.
 #define NX_VK_CHECK(expr)                                                      \
-  ::nx::gfx::detail::vk_report((expr), #expr, __FILE__, __LINE__)
+  ::nx::gfx::detail::vk_report((expr), NX_GFX_VK_SITE(expr))
 
 /// Device-owned variant used after logical-device creation. In addition to
 /// logging, it captures VK_ERROR_DEVICE_LOST exactly once.
 #define NX_VK_DEVICE_CHECK(device, expr)                                       \
-  (device).check_result((expr), #expr, __FILE__, __LINE__)
+  (device).check_result((expr), NX_GFX_VK_SITE(expr))
 
 #define NX_VK_DEVICE_TRY(device, expr)                                         \
   do {                                                                         \
-    if ((device).check_result((expr), #expr, __FILE__, __LINE__) !=            \
-        VK_SUCCESS)                                                            \
+    if ((device).check_result((expr), NX_GFX_VK_SITE(expr)) != VK_SUCCESS)     \
       return false;                                                            \
   } while (false)
 
@@ -47,7 +47,7 @@ VkResult vk_report(VkResult result, const char *call, const char *file,
 /// failure. Bring-up code is full of "do this or give up" sequences.
 #define NX_VK_TRY(expr)                                                        \
   do {                                                                         \
-    if (::nx::gfx::detail::vk_report((expr), #expr, __FILE__, __LINE__) !=     \
+    if (::nx::gfx::detail::vk_report((expr), NX_GFX_VK_SITE(expr)) !=          \
         VK_SUCCESS)                                                            \
       return false;                                                            \
   } while (false)

@@ -255,10 +255,12 @@ void VulkanGpuCrashReporter::report_device_lost(const char *const call,
   gfx::gpu_crash_report report;
   report.backend = gfx::gpu_backend::Vulkan;
   report.device = m_device_name;
-  report.operation = call;
+  report.operation = call != nullptr ? call : "a Vulkan call";
   report.result = "VK_ERROR_DEVICE_LOST";
   report.frame = frame;
-  report.description = nx::format("device loss observed at {}:{}", file, line);
+  report.description =
+      file != nullptr ? nx::format("device loss observed at {}:{}", file, line)
+                      : nx::format("device loss observed at line {}", line);
 
   if (m_device != VK_NULL_HANDLE) {
     if (m_route == VulkanFaultRoute::Khr)

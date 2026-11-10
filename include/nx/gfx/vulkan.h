@@ -69,8 +69,17 @@ VkResult check(const device &dev, VkResult result, const char *call,
 
 } // namespace nx::gfx::vk
 
+/// What a Vulkan check passes for the call it checks: the call's text, file
+/// and line, or in Shipping the line alone, so a binary names neither source
+/// files nor calls. The reporters say "a Vulkan call" for a missing text.
+#if defined(NX_BUILD_SHIPPING) && NX_BUILD_SHIPPING
+#define NX_GFX_VK_SITE(expr) nullptr, nullptr, __LINE__
+#else
+#define NX_GFX_VK_SITE(expr) #expr, __FILE__, __LINE__
+#endif
+
 #define NX_GFX_VK_CHECK(dev, expr)                                             \
-  ::nx::gfx::vk::check((dev), (expr), #expr, __FILE__, __LINE__)
+  ::nx::gfx::vk::check((dev), (expr), NX_GFX_VK_SITE(expr))
 
 #define NX_GFX_VK_TRY(dev, expr)                                               \
   do {                                                                         \
