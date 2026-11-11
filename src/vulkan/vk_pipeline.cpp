@@ -1,9 +1,9 @@
 
 #include "src/vulkan/vk_device.h"
 
-#include "core/foundation/core/scope_guard.h"
 #include "core/foundation/diagnostics/log.h"
 #include "core/foundation/platform/filesystem.h"
+#include "src/pipeline_cache.h"
 
 #include <cstring>
 #include <iterator>
@@ -209,89 +209,138 @@ VkShaderModule create_module(const VulkanDevice &owner, VkDevice device,
   return module;
 }
 
+/// Why @p data cannot be a cache for @p props, from its
+/// VkPipelineCacheHeaderVersionOne; empty where its header fits it.
+[[nodiscard]] nx::string_view
+cache_header_problem(const std::span<const u8> data,
+                     const VkPhysicalDeviceProperties &props) noexcept {
+  constexpr usize HEADER_SIZE = 16 + VK_UUID_SIZE;
+  if (data.size() < HEADER_SIZE)
+    return "it is shorter than a cache header";
+  const auto field = [&data](const usize at) {
+    u32 value = 0;
+    std::memcpy(&value, data.data() + at, sizeof(value));
+    return value;
+  };
+  const u32 header_size = field(0);
+  if (header_size < HEADER_SIZE || header_size > data.size())
+    return "its header size does not fit the file";
+  if (field(4) != VK_PIPELINE_CACHE_HEADER_VERSION_ONE)
+    return "its header version is not one";
+  if (field(8) != props.vendorID || field(12) != props.deviceID)
+    return "it is for another device";
+  if (std::memcmp(data.data() + 16, props.pipelineCacheUUID, VK_UUID_SIZE) != 0)
+    return "it is for another driver";
+  return {};
+}
+
 } // namespace
 
-bool VulkanDevice::create_pipeline_cache(const nx::string_view path) {
+bool VulkanDevice::create_pipeline_cache(const nx::string_view path,
+                                         const u64 max_size) {
   m_pipeline_cache_path = path;
+  m_pipeline_cache_limit = pipeline_cache_limit(max_size);
 
   VkPipelineCacheCreateInfo info{VK_STRUCTURE_TYPE_PIPELINE_CACHE_CREATE_INFO};
-
-  nx::blob<u8> initial;
-  if (!path.empty() && nx::fs::exists(path)) {
-    if (auto read = nx::fs::file_read(path)) {
-      initial = std::move(*read);
-      VkPhysicalDeviceProperties props{};
-      vkGetPhysicalDeviceProperties(m_physical_device, &props);
-      if (initial.size() >= 16 + VK_UUID_SIZE) {
-        const u8 *uuid = initial.data() + 16;
-        if (std::memcmp(uuid, props.pipelineCacheUUID, VK_UUID_SIZE) != 0) {
-          nx::logd(nx::log::rhi,
-                   "pipeline cache is for another device, ignoring");
-          initial = {};
-        }
+  {
+    const pipeline_cache_bytes initial =
+        read_pipeline_cache(path, m_pipeline_cache_limit);
+    VkPhysicalDeviceProperties props{};
+    vkGetPhysicalDeviceProperties(m_physical_device, &props);
+    const nx::string_view problem =
+        initial.empty()
+            ? nx::string_view{}
+            : cache_header_problem({initial.data(), initial.size()}, props);
+    if (!problem.empty()) {
+      refuse_pipeline_cache(path, initial.size(), problem);
+    } else if (!initial.empty()) {
+      info.initialDataSize = initial.size();
+      info.pInitialData = initial.data();
+      // Not a device failure: a driver refuses data with any error it likes.
+      const VkResult made =
+          vkCreatePipelineCache(m_device, &info, nullptr, &m_pipeline_cache);
+      if (made == VK_SUCCESS) {
+        m_pipeline_cache_saved_size = initial.size();
+        m_pipeline_cache_loaded_size = initial.size();
+        nx::logd(nx::log::rhi, "pipeline cache: loaded {} bytes",
+                 initial.size());
+      } else {
+        m_pipeline_cache = VK_NULL_HANDLE;
+        refuse_pipeline_cache(path, initial.size(), vk_result_string(made));
       }
     }
   }
 
-  info.initialDataSize = initial.size();
-  info.pInitialData = initial.size() ? initial.data() : nullptr;
-  NX_VK_DEVICE_TRY(*this, vkCreatePipelineCache(m_device, &info, nullptr,
-                                                &m_pipeline_cache));
+  if (m_pipeline_cache == VK_NULL_HANDLE) {
+    info.initialDataSize = 0;
+    info.pInitialData = nullptr;
+    NX_VK_DEVICE_TRY(*this, vkCreatePipelineCache(m_device, &info, nullptr,
+                                                  &m_pipeline_cache));
+  }
   set_object_name(vk_handle_value(m_pipeline_cache),
                   VK_OBJECT_TYPE_PIPELINE_CACHE, "pipeline cache");
-
-  m_pipeline_cache_saved_size = initial.size();
-  if (initial.size())
-    nx::logd(nx::log::rhi, "pipeline cache: loaded {} bytes", initial.size());
   return true;
 }
 
 bool VulkanDevice::save_pipeline_cache() noexcept {
   if (device_status() == gfx::gpu_device_status::Lost ||
-      m_pipeline_cache == VK_NULL_HANDLE || m_pipeline_cache_path.empty())
+      m_pipeline_cache == VK_NULL_HANDLE)
     return false;
 
   const nx::scoped_lock<nx::mutex> held(m_pipeline_cache_lock);
+  if (m_pipeline_cache_path.empty())
+    return false;
 
-  // Compiles do not take the lock and keep growing the device's cache, so its
-  // size can change between the size query and the copy as often as they
-  // finish. A merge takes a snapshot into a cache no compile touches.
-  const VkPipelineCacheCreateInfo info{
-      VK_STRUCTURE_TYPE_PIPELINE_CACHE_CREATE_INFO};
-  VkPipelineCache snapshot = VK_NULL_HANDLE;
-  if (NX_VK_DEVICE_CHECK(*this, vkCreatePipelineCache(m_device, &info, nullptr,
-                                                      &snapshot)) != VK_SUCCESS)
-    return false;
-  const nx::scope_guard destroy_snapshot([this, snapshot] {
-    vkDestroyPipelineCache(m_device, snapshot, nullptr);
-  });
-  usize size = 0;
-  if (NX_VK_DEVICE_CHECK(*this, vkMergePipelineCaches(m_device, snapshot, 1,
-                                                      &m_pipeline_cache)) !=
-          VK_SUCCESS ||
-      NX_VK_DEVICE_CHECK(
-          *this, vkGetPipelineCacheData(m_device, snapshot, &size, nullptr)) !=
-          VK_SUCCESS ||
-      size == 0)
-    return false;
-  // A cache only grows, so one the size of what the file holds has nothing
-  // the file lacks; rewriting a large cache on every device's exit is slow.
-  if (size == m_pipeline_cache_saved_size)
+  // Compiles do not take the lock and keep adding to the cache, so it may grow
+  // between the size query and the copy. Such a copy answers VK_INCOMPLETE
+  // with as much as the driver chose to write, which may be far less than
+  // the file already holds, so it is asked again rather than written.
+  constexpr u32 COPIES = 4;
+  for (u32 copy = 0; copy < COPIES; ++copy) {
+    usize size = 0;
+    if (NX_VK_DEVICE_CHECK(
+            *this, vkGetPipelineCacheData(m_device, m_pipeline_cache, &size,
+                                          nullptr)) != VK_SUCCESS ||
+        size == 0)
+      return false;
+    // A cache only grows, so one the size of what the file holds has nothing
+    // the file lacks; rewriting a large cache on every device's exit is slow.
+    if (size == m_pipeline_cache_saved_size)
+      return true;
+    if (!pipeline_cache_fits(m_pipeline_cache_path, size,
+                             m_pipeline_cache_limit,
+                             m_pipeline_cache_loaded_size)) {
+      m_pipeline_cache_path.clear();
+      return false;
+    }
+    pipeline_cache_bytes data(size);
+    if (data.empty()) {
+      nx::logw(nx::log::rhi, "pipeline cache: no memory to save {} bytes",
+               size);
+      return false;
+    }
+    const VkResult got =
+        vkGetPipelineCacheData(m_device, m_pipeline_cache, &size, data.data());
+    if (got == VK_INCOMPLETE)
+      continue;
+    if (NX_VK_DEVICE_CHECK(*this, got) != VK_SUCCESS || size == 0)
+      return false;
+
+    if (!nx::fs::file_write_atomic(m_pipeline_cache_path,
+                                   {data.data(), size})) {
+      nx::logw(nx::log::rhi, "pipeline cache: could not write {}",
+               m_pipeline_cache_path);
+      return false;
+    }
+    m_pipeline_cache_saved_size = size;
+    nx::logd(nx::log::rhi, "pipeline cache: saved {} bytes", size);
     return true;
-  nx::blob<u8> data(size);
-  if (NX_VK_DEVICE_CHECK(*this, vkGetPipelineCacheData(m_device, snapshot,
-                                                       &size, data.data())) !=
-      VK_SUCCESS)
-    return false;
-
-  if (!nx::fs::file_write_atomic(m_pipeline_cache_path, {data.data(), size})) {
-    nx::logw(nx::log::rhi, "pipeline cache: could not write {}",
-             m_pipeline_cache_path);
-    return false;
   }
-  m_pipeline_cache_saved_size = size;
-  nx::logd(nx::log::rhi, "pipeline cache: saved {} bytes", size);
-  return true;
+  nx::logd(nx::log::rhi,
+           "pipeline cache: grew during each of {} copies; the file stays as "
+           "it was until the next save",
+           COPIES);
+  return false;
 }
 
 namespace {

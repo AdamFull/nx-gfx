@@ -28,6 +28,11 @@ enum class route : u8 {
 };
 NX_ENUM_FLAGS_DEFINE(route, route_flags)
 
+/// device_desc::max_pipeline_cache_size unless asked otherwise: a game's
+/// pipelines take tens of megabytes, and loading a cache costs about twice
+/// its size while the driver takes it in.
+inline constexpr u64 DEFAULT_MAX_PIPELINE_CACHE_SIZE = u64{256} << 20;
+
 struct device_desc {
   nx::string_view application_name;
   u32 application_version = 0;
@@ -43,7 +48,12 @@ struct device_desc {
 #endif
   bool break_on_validation_error = false;
   gfx::gpu_crash_mode gpu_crash_mode = gfx::gpu_crash_mode::Basic;
+  /// Where the driver's pipeline cache lives between runs; empty keeps none.
+  /// A file that will not load is ignored, with a warning, and replaced.
   nx::string_view pipeline_cache_path;
+  /// The most bytes that file holds, and never 2 GiB or more: a larger file
+  /// is not loaded, and a save that would be larger removes it instead.
+  u64 max_pipeline_cache_size = DEFAULT_MAX_PIPELINE_CACHE_SIZE;
   native_driver_view native_driver;
   u32 frames_in_flight = 2;
   /// Asked what to enable before the device is made, and only then.
@@ -195,7 +205,11 @@ void wait_idle(device &dev) noexcept;
 /// Waits for the frames already submitted; frees nothing.
 void wait_submitted(device &dev) noexcept;
 /// Writes the driver's pipeline cache to device_desc::pipeline_cache_path,
-/// from any thread, while compiles continue.
+/// from any thread, while compiles continue. True where the file then holds
+/// what the cache does; false for no path, a failure, a cache that grew
+/// through every copy, which leaves the file as it was, or a cache over
+/// max_pipeline_cache_size, which removes the file and ends this device's
+/// saves.
 bool save_pipeline_cache(device &dev) noexcept;
 
 /// A producer that runs ahead of rendering holds the serial of work that may

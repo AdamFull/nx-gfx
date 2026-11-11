@@ -182,9 +182,45 @@ are not part of a pipeline's identity.
 
 `device_desc::pipeline_cache_path` is where the driver's cache (Vulkan) or
 binary archive (Metal) lives between runs; `save_pipeline_cache` writes it,
-as destroying the device does. On Vulkan a cache the size of what was last
-loaded or saved is not written again: a cache only grows, so it holds nothing
-new.
+as destroying the device does, through a temporary beside it and one rename.
+On Vulkan a cache the size of what was last loaded or saved is not written
+again: a cache only grows, so it holds nothing new. A save may run while
+compiles add to the cache; a copy that the cache outgrew between its size
+query and the copy (`VK_INCOMPLETE`) holds only what the driver chose to
+write, so it is asked for again, up to four times, and never written: the
+file then stays as it was until the next save.
+
+A cache never keeps a device from being made. A file that cannot be read, a
+Vulkan header that does not fit the device (its size, version, vendor, device
+or cache UUID, or a header longer than the file), data the driver refuses
+with any error, and an archive Metal will not open each leave the device an
+empty cache, with one warning naming the size and the reason; the next save
+replaces the file. Only the header is checked: a body damaged behind a valid
+header reaches the driver, which Vulkan's valid usage does not allow and no
+backend can tell apart without a checksum of its own. NVIDIA refuses one with
+`VK_ERROR_UNKNOWN`.
+
+A cache is bounded by `device_desc::max_pipeline_cache_size`, 256 MiB unless
+asked otherwise (`DEFAULT_MAX_PIPELINE_CACHE_SIZE`), and below 2 GiB whatever
+it says. That ceiling is a precaution, not a measured threshold: NVIDIA's
+driver refused caches of 2.2 and 2.4 GB where one of 1.05 GB loaded, and
+whether for their size or for damage in their data is not known. A file over
+the limit is not loaded. A save that would write more removes the file
+instead, with a warning, and the device saves no more. The next run starts
+empty and keeps only the pipelines it compiles again, which evicts those no
+shader names any more. Keeping part of the cache instead would keep stale
+pipelines for good: a Vulkan copy cut short holds the entries the driver puts
+first, not those still used, and a Metal archive cannot be cut at all. A run
+that started empty and still passes the limit compiles more than the limit
+holds, so no run ever keeps a cache; its warning says so, and the
+application raises the limit. Loading costs about twice the file while the
+driver takes it in, and a Vulkan save the cache once more for its copy,
+which a phone affords at the default; an application that knows its
+pipelines are fewer names a lower limit.
+
+Before it loads, a device removes the temporaries a save that crashed left
+beside the file, those ten minutes old or more
+(`nx::fs::remove_stale_staged_files`).
 
 ## Frames and swapchains
 

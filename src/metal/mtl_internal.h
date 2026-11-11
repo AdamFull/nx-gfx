@@ -252,6 +252,8 @@ struct MetalDeviceState {
 
   id<MTLBinaryArchive> pipeline_archive = nil;
   nx::string pipeline_archive_path;
+  u64 pipeline_archive_limit = 0;
+  u64 pipeline_archive_loaded_size = 0;
   /// Pipeline compilation and archive mutation may run on worker threads.
   nx::mutex pipeline_archive_lock;
 
@@ -326,7 +328,8 @@ void bind_bindless(MetalDeviceState &state,
 void bind_bindless_compute(MetalDeviceState &state,
                            id<MTLComputeCommandEncoder> encoder) noexcept;
 
-void create_pipeline_archive(MetalDeviceState &state, nx::string_view path);
+void create_pipeline_archive(MetalDeviceState &state, nx::string_view path,
+                             u64 max_size);
 bool save_pipeline_archive(MetalDeviceState &state) noexcept;
 
 // Pass-granularity ordering within one command buffer (mtl_bindless.mm). A fence cannot reach

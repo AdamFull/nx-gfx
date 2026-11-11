@@ -96,10 +96,11 @@ if (NOT CMAKE_CROSSCOMPILING)
     set_target_properties(nx_gfx_spirv PROPERTIES FOLDER "nx-gfx")
 endif ()
 
-set(NX_GFX_HEADERS src/device.h)
+set(NX_GFX_HEADERS src/device.h src/pipeline_cache.h)
 set(NX_GFX_SOURCES
         src/gfx.cpp
-        src/gpu_crash.cpp)
+        src/gpu_crash.cpp
+        src/pipeline_cache.cpp)
 
 if (APPLE)
     set(NX_GFX_BACKEND "Metal")

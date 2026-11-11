@@ -2,6 +2,7 @@
 #include "src/metal/mtl_internal.h"
 
 #include "core/foundation/platform/filesystem.h"
+#include "src/pipeline_cache.h"
 
 namespace nx::gfx::detail {
 namespace {
@@ -374,8 +375,9 @@ compile_compute_pipeline(const MetalComputePipelineJob &job) {
 }
 
 void create_pipeline_archive(MetalDeviceState &state,
-                             const nx::string_view path) {
+                             const nx::string_view path, const u64 max_size) {
   state.pipeline_archive_path = nx::string(path);
+  state.pipeline_archive_limit = pipeline_cache_limit(max_size);
   if (path.empty())
     return;
 
@@ -383,17 +385,21 @@ void create_pipeline_archive(MetalDeviceState &state,
     MTLBinaryArchiveDescriptor *info =
         [[MTLBinaryArchiveDescriptor alloc] init];
 
-    const bool have_existing = nx::fs::exists(path);
-    if (have_existing)
+    // Metal reads the file itself, so only its size is looked at here.
+    const u64 size =
+        pipeline_cache_file_size(path, state.pipeline_archive_limit);
+    if (size > 0)
       info.url = archive_url(path);
 
     NSError *error = nil;
     state.pipeline_archive =
         [state.device newBinaryArchiveWithDescriptor:info error:&error];
 
-    if (state.pipeline_archive == nil && have_existing) {
-      nx::logd(log_rhi, "pipeline archive is stale or unreadable, starting a "
-                        "fresh one");
+    if (state.pipeline_archive == nil && info.url != nil) {
+      refuse_pipeline_cache(path, size,
+                            error != nil
+                                ? [[error localizedDescription] UTF8String]
+                                : "Metal would not open it");
       info.url = nil;
       error = nil;
       state.pipeline_archive =
@@ -408,26 +414,32 @@ void create_pipeline_archive(MetalDeviceState &state,
     }
     state.pipeline_archive.label = @"pipelines";
 
-    if (have_existing && info.url != nil)
-      nx::logd(log_rhi, "pipeline archive: loaded {}", path);
+    if (info.url != nil) {
+      state.pipeline_archive_loaded_size = size;
+      nx::logd(log_rhi, "pipeline archive: loaded {} bytes", size);
+    }
   }
 }
 
 bool save_pipeline_archive(MetalDeviceState &state) noexcept {
-  if (state.pipeline_archive == nil || state.pipeline_archive_path.empty())
+  if (state.pipeline_archive == nil)
     return false;
 
   const nx::scoped_lock<nx::mutex> held(state.pipeline_archive_lock);
+  if (state.pipeline_archive_path.empty())
+    return false;
 
   const nx::string_view parent =
       nx::fs::path::parent_path(state.pipeline_archive_path.view());
   if (!parent.empty() && !nx::fs::exists(parent))
     (void)nx::fs::create_directories(parent);
 
+  // Staged, as the archive's size is known only once it is written.
+  nx::fs::staged_file staged(state.pipeline_archive_path.view());
   @autoreleasepool {
     NSError *error = nil;
     if (![state.pipeline_archive
-            serializeToURL:archive_url(state.pipeline_archive_path.view())
+            serializeToURL:archive_url(staged.temporary_path().native())
                      error:&error]) {
       nx::logd(log_rhi, "pipeline archive not written: {}",
                error != nil ? [[error localizedDescription] UTF8String]
@@ -435,7 +447,19 @@ bool save_pipeline_archive(MetalDeviceState &state) noexcept {
       return false;
     }
   }
-  nx::logd(log_rhi, "pipeline archive: saved {}", state.pipeline_archive_path);
+  const u64 size = nx::fs::stat_file(staged.temporary_path()).size;
+  if (!pipeline_cache_fits(state.pipeline_archive_path.view(), size,
+                           state.pipeline_archive_limit,
+                           state.pipeline_archive_loaded_size)) {
+    state.pipeline_archive_path.clear();
+    return false;
+  }
+  if (!staged.commit()) {
+    nx::logw(log_rhi, "pipeline archive: could not write {}",
+             state.pipeline_archive_path);
+    return false;
+  }
+  nx::logd(log_rhi, "pipeline archive: saved {} bytes", size);
   return true;
 }
 

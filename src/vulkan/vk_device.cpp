@@ -1527,7 +1527,8 @@ bool VulkanDevice::init(const gfx::device_desc &desc) {
   if (!create_instance(desc) || !select_physical_device() ||
       !create_logical_device(desc.native_clients) || !create_allocator() ||
       !create_bindless_heap() || !create_default_sampler() ||
-      !create_pipeline_cache(desc.pipeline_cache_path)) {
+      !create_pipeline_cache(desc.pipeline_cache_path,
+                             desc.max_pipeline_cache_size)) {
     if (m_init_error.empty())
       m_init_error =
           "The Vulkan graphics device could not be initialized. See the log "

@@ -281,7 +281,8 @@ bool MetalDevice::init(const gfx::device_desc &desc) {
     state->pass_fence.label = @"pass";
     state->upload_event.label = @"uploads";
 
-    create_pipeline_archive(*state, desc.pipeline_cache_path);
+    create_pipeline_archive(*state, desc.pipeline_cache_path,
+                            desc.max_pipeline_cache_size);
 
     state->frames_in_flight = nx::clamp<u32>(desc.frames_in_flight, 1, 3);
     state->frame_semaphore =

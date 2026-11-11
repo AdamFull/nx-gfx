@@ -844,7 +844,7 @@ private:
                                      VkDeviceSize alignment,
                                      nx::string_view name);
   void destroy_bindless() noexcept;
-  bool create_pipeline_cache(nx::string_view path);
+  bool create_pipeline_cache(nx::string_view path, u64 max_size);
   bool create_frame_contexts(u32 frames_in_flight);
 
   bool m_headless_frame = false;
@@ -949,6 +949,8 @@ private:
   nx::workload_tracker m_pipeline_compile_workload{"pipeline::compile"};
   nx::string m_pipeline_cache_path;
   usize m_pipeline_cache_saved_size = 0;
+  u64 m_pipeline_cache_loaded_size = 0;
+  u64 m_pipeline_cache_limit = 0;
 
   VkSemaphore m_timeline = VK_NULL_HANDLE;
   u64 m_timeline_value = 0;
