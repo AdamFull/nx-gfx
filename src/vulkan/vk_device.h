@@ -946,6 +946,10 @@ private:
   VkPipelineLayout m_pipeline_layout = VK_NULL_HANDLE;
   VkPipelineCache m_pipeline_cache = VK_NULL_HANDLE;
   mutable nx::mutex m_pipeline_cache_lock;
+  // Compiles hold it shared, a copy of the cache's data alone: Intel Arc's
+  // driver faults reading a cache's data while a pipeline is made with it,
+  // though the cache is not externally synchronized.
+  mutable nx::rw_lock m_pipeline_cache_use;
   nx::workload_tracker m_pipeline_compile_workload{"pipeline::compile"};
   nx::string m_pipeline_cache_path;
   usize m_pipeline_cache_saved_size = 0;

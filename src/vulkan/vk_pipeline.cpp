@@ -298,10 +298,13 @@ bool VulkanDevice::save_pipeline_cache() noexcept {
   constexpr u32 COPIES = 4;
   for (u32 copy = 0; copy < COPIES; ++copy) {
     usize size = 0;
-    if (NX_VK_DEVICE_CHECK(
-            *this, vkGetPipelineCacheData(m_device, m_pipeline_cache, &size,
-                                          nullptr)) != VK_SUCCESS ||
-        size == 0)
+    VkResult asked;
+    {
+      const nx::scoped_lock<nx::rw_lock> alone(m_pipeline_cache_use);
+      asked =
+          vkGetPipelineCacheData(m_device, m_pipeline_cache, &size, nullptr);
+    }
+    if (NX_VK_DEVICE_CHECK(*this, asked) != VK_SUCCESS || size == 0)
       return false;
     // A cache only grows, so one the size of what the file holds has nothing
     // the file lacks; rewriting a large cache on every device's exit is slow.
@@ -319,8 +322,12 @@ bool VulkanDevice::save_pipeline_cache() noexcept {
                size);
       return false;
     }
-    const VkResult got =
-        vkGetPipelineCacheData(m_device, m_pipeline_cache, &size, data.data());
+    VkResult got;
+    {
+      const nx::scoped_lock<nx::rw_lock> alone(m_pipeline_cache_use);
+      got = vkGetPipelineCacheData(m_device, m_pipeline_cache, &size,
+                                   data.data());
+    }
     if (got == VK_INCOMPLETE)
       continue;
     if (NX_VK_DEVICE_CHECK(*this, got) != VK_SUCCESS || size == 0)
@@ -685,7 +692,8 @@ VulkanCompiledPipeline VulkanDevice::compile_graphics_pipeline(
   compiled.m_front_face = raster.frontFace;
   compiled.m_name = job.name;
   // The cache is created without EXTERNALLY_SYNCHRONIZED, so the driver
-  // guards it: a lock here would run every compile one at a time.
+  // guards it from other compiles: held shared, they still run together.
+  const nx::shared_lock<nx::rw_lock> using_cache(m_pipeline_cache_use);
   if (NX_VK_DEVICE_CHECK(
           *this, vkCreateGraphicsPipelines(m_device, m_pipeline_cache, 1, &info,
                                            nullptr, &compiled.m_pipeline)) !=
@@ -783,6 +791,7 @@ VulkanCompiledPipeline VulkanDevice::compile_compute_pipeline(
   compiled.m_device = m_device;
   compiled.m_bind_point = VK_PIPELINE_BIND_POINT_COMPUTE;
   compiled.m_name = job.name;
+  const nx::shared_lock<nx::rw_lock> using_cache(m_pipeline_cache_use);
   if (NX_VK_DEVICE_CHECK(
           *this, vkCreateComputePipelines(m_device, m_pipeline_cache, 1, &info,
                                           nullptr, &compiled.m_pipeline)) !=
