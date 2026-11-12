@@ -87,6 +87,12 @@ struct VkStateInfo {
 to_vk_state(gfx::resource_state state, VkPipelineStageFlags2 shader_stages,
             VkPipelineStageFlags2 build_stage) noexcept;
 
-[[nodiscard]] VkAccessFlags2 to_buffer_access(VkAccessFlags2 access) noexcept;
+/// @p access as MEMORY_READ and MEMORY_WRITE, by whether it reads and writes.
+/// A barrier naming specific access bits alone does no cache maintenance on
+/// Intel Arc, so a pass reads what the one before it wrote only sometimes:
+/// buffers reached by device address take it instead of their bits, images
+/// besides theirs (their attachments' loads and stores need them). Stage
+/// masks stay exact.
+[[nodiscard]] VkAccessFlags2 to_memory_access(VkAccessFlags2 access) noexcept;
 
 } // namespace nx::gfx::detail

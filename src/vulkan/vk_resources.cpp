@@ -917,11 +917,15 @@ void VulkanCommandContext::barrier(const gfx::texture_barrier *textures,
       src.access = VK_ACCESS_2_MEMORY_WRITE_BIT;
     }
 
+    // Sampling an image after a storage write in the same command list read
+    // stale texels on Arc with exact access bits alone (the 2D jump flood);
+    // with the memory scope instead of them, attachments' loads and stores
+    // were left unordered. Both, then.
     VkImageMemoryBarrier2 barrier{VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER_2};
     barrier.srcStageMask = src.stage;
-    barrier.srcAccessMask = src.access;
+    barrier.srcAccessMask = src.access | to_memory_access(src.access);
     barrier.dstStageMask = dst.stage;
-    barrier.dstAccessMask = dst.access;
+    barrier.dstAccessMask = dst.access | to_memory_access(dst.access);
     barrier.oldLayout = src.layout;
     barrier.newLayout = dst.layout;
     barrier.srcQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
@@ -957,9 +961,9 @@ void VulkanCommandContext::barrier(const gfx::texture_barrier *textures,
 
     VkBufferMemoryBarrier2 barrier{VK_STRUCTURE_TYPE_BUFFER_MEMORY_BARRIER_2};
     barrier.srcStageMask = src.stage;
-    barrier.srcAccessMask = to_buffer_access(src.access);
+    barrier.srcAccessMask = to_memory_access(src.access);
     barrier.dstStageMask = dst.stage;
-    barrier.dstAccessMask = to_buffer_access(dst.access);
+    barrier.dstAccessMask = to_memory_access(dst.access);
     barrier.srcQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
     barrier.dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
     barrier.buffer = buffer->buffer;

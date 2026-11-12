@@ -314,7 +314,7 @@ VkPresentModeKHR to_vk_present_mode(const gfx::present_mode mode) noexcept {
   }
 }
 
-VkAccessFlags2 to_buffer_access(const VkAccessFlags2 access) noexcept {
+VkAccessFlags2 to_memory_access(const VkAccessFlags2 access) noexcept {
   constexpr VkAccessFlags2 WRITES =
       VK_ACCESS_2_SHADER_WRITE_BIT | VK_ACCESS_2_SHADER_STORAGE_WRITE_BIT |
       VK_ACCESS_2_TRANSFER_WRITE_BIT | VK_ACCESS_2_HOST_WRITE_BIT |

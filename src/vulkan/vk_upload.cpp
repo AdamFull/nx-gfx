@@ -704,7 +704,7 @@ gfx::upload_ticket VulkanUploader::try_upload_buffer(
 
   VkBufferMemoryBarrier2 before_copy{VK_STRUCTURE_TYPE_BUFFER_MEMORY_BARRIER_2};
   before_copy.srcStageMask = VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT;
-  before_copy.srcAccessMask = to_buffer_access(VK_ACCESS_2_TRANSFER_WRITE_BIT);
+  before_copy.srcAccessMask = to_memory_access(VK_ACCESS_2_TRANSFER_WRITE_BIT);
   before_copy.dstStageMask = VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT;
   before_copy.dstAccessMask =
       VK_ACCESS_2_MEMORY_READ_BIT | VK_ACCESS_2_MEMORY_WRITE_BIT;
@@ -731,9 +731,9 @@ gfx::upload_ticket VulkanUploader::try_upload_buffer(
     const VkStateInfo fin = m_device->state_info(final_state);
     VkBufferMemoryBarrier2 bar{VK_STRUCTURE_TYPE_BUFFER_MEMORY_BARRIER_2};
     bar.srcStageMask = VK_PIPELINE_STAGE_2_COPY_BIT;
-    bar.srcAccessMask = to_buffer_access(VK_ACCESS_2_TRANSFER_WRITE_BIT);
+    bar.srcAccessMask = to_memory_access(VK_ACCESS_2_TRANSFER_WRITE_BIT);
     bar.dstStageMask = fin.stage;
-    bar.dstAccessMask = to_buffer_access(fin.access);
+    bar.dstAccessMask = to_memory_access(fin.access);
     bar.srcQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
     bar.dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
     bar.buffer = buf->buffer;
@@ -779,9 +779,9 @@ VulkanUploader::clear_buffer(const gfx::buffer_handle handle,
 
   VkBufferMemoryBarrier2 before_fill{VK_STRUCTURE_TYPE_BUFFER_MEMORY_BARRIER_2};
   before_fill.srcStageMask = VK_PIPELINE_STAGE_2_ALL_TRANSFER_BIT;
-  before_fill.srcAccessMask = to_buffer_access(VK_ACCESS_2_TRANSFER_WRITE_BIT);
+  before_fill.srcAccessMask = to_memory_access(VK_ACCESS_2_TRANSFER_WRITE_BIT);
   before_fill.dstStageMask = VK_PIPELINE_STAGE_2_CLEAR_BIT;
-  before_fill.dstAccessMask = to_buffer_access(VK_ACCESS_2_TRANSFER_WRITE_BIT);
+  before_fill.dstAccessMask = to_memory_access(VK_ACCESS_2_TRANSFER_WRITE_BIT);
   before_fill.srcQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
   before_fill.dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
   before_fill.buffer = buf->buffer;
@@ -802,9 +802,9 @@ VulkanUploader::clear_buffer(const gfx::buffer_handle handle,
     VkBufferMemoryBarrier2 after_fill{
         VK_STRUCTURE_TYPE_BUFFER_MEMORY_BARRIER_2};
     after_fill.srcStageMask = VK_PIPELINE_STAGE_2_CLEAR_BIT;
-    after_fill.srcAccessMask = to_buffer_access(VK_ACCESS_2_TRANSFER_WRITE_BIT);
+    after_fill.srcAccessMask = to_memory_access(VK_ACCESS_2_TRANSFER_WRITE_BIT);
     after_fill.dstStageMask = fin.stage;
-    after_fill.dstAccessMask = to_buffer_access(fin.access);
+    after_fill.dstAccessMask = to_memory_access(fin.access);
     after_fill.srcQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
     after_fill.dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
     after_fill.buffer = buf->buffer;
@@ -854,9 +854,9 @@ VulkanUploader::read_buffer(const gfx::buffer_handle handle, const u64 offset,
 
   VkBufferMemoryBarrier2 before_read{VK_STRUCTURE_TYPE_BUFFER_MEMORY_BARRIER_2};
   before_read.srcStageMask = VK_PIPELINE_STAGE_2_COPY_BIT;
-  before_read.srcAccessMask = to_buffer_access(VK_ACCESS_2_TRANSFER_WRITE_BIT);
+  before_read.srcAccessMask = to_memory_access(VK_ACCESS_2_TRANSFER_WRITE_BIT);
   before_read.dstStageMask = VK_PIPELINE_STAGE_2_COPY_BIT;
-  before_read.dstAccessMask = to_buffer_access(VK_ACCESS_2_TRANSFER_READ_BIT);
+  before_read.dstAccessMask = to_memory_access(VK_ACCESS_2_TRANSFER_READ_BIT);
   before_read.srcQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
   before_read.dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
   before_read.buffer = buf->buffer;
@@ -1113,7 +1113,7 @@ void VulkanUploader::record_releases() {
 
     VkBufferMemoryBarrier2 barrier{VK_STRUCTURE_TYPE_BUFFER_MEMORY_BARRIER_2};
     barrier.srcStageMask = VK_PIPELINE_STAGE_2_ALL_TRANSFER_BIT;
-    barrier.srcAccessMask = to_buffer_access(VK_ACCESS_2_TRANSFER_WRITE_BIT);
+    barrier.srcAccessMask = to_memory_access(VK_ACCESS_2_TRANSFER_WRITE_BIT);
     barrier.dstStageMask = VK_PIPELINE_STAGE_2_NONE;
     barrier.dstAccessMask = VK_ACCESS_2_NONE;
     barrier.srcQueueFamilyIndex = m_copy_family;
@@ -1256,7 +1256,7 @@ u64 VulkanUploader::record_acquires(const VkCommandBuffer graphics_cmd) {
     barrier.srcStageMask = VK_PIPELINE_STAGE_2_NONE;
     barrier.srcAccessMask = VK_ACCESS_2_NONE;
     barrier.dstStageMask = dst.stage;
-    barrier.dstAccessMask = to_buffer_access(dst.access);
+    barrier.dstAccessMask = to_memory_access(dst.access);
     barrier.srcQueueFamilyIndex = m_copy_family;
     barrier.dstQueueFamilyIndex = m_graphics_family;
     barrier.buffer = acq.buffer;
