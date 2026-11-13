@@ -233,6 +233,10 @@ struct DeviceRoutes {
   /// What a pipeline's compile reports of its executables, such as their
   /// registers (VK_KHR_pipeline_executable_properties).
   bool pipeline_statistics = false;
+  /// The driver's figure of each heap this process uses, beside the
+  /// allocator's own (VK_EXT_memory_budget): memory_stats() then counts what
+  /// the driver allocates for the swapchain and itself, as the OS does.
+  bool memory_budget = false;
   /// Empty when the device can do everything the engine needs.
   nx::small_vector<nx::string_view, 16> missing;
 };
@@ -986,6 +990,8 @@ private:
   /// Copy-timeline value the current frame's graphics submit must wait on so
   /// that resources uploaded before the frame are ready; 0 when none pending.
   u64 m_frame_upload_wait = 0;
+  /// The allocator's frame, which fetches the driver's budget anew.
+  u32 m_allocator_frame = 0;
 
   /// A client's timeline that every frame waits on.
   struct FrameWait {

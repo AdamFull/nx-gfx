@@ -199,6 +199,8 @@ DeviceRoutes VulkanDevice::probe_routes(const gfx::route_flags disabled,
       listed(available, VK_NV_DEVICE_DIAGNOSTIC_CHECKPOINTS_EXTENSION_NAME);
   const bool ext_buffer_marker =
       listed(available, VK_AMD_BUFFER_MARKER_EXTENSION_NAME);
+  const bool ext_memory_budget =
+      listed(available, VK_EXT_MEMORY_BUDGET_EXTENSION_NAME);
   const bool ext_calibrated_khr =
       listed(available, VK_KHR_CALIBRATED_TIMESTAMPS_EXTENSION_NAME);
   const bool ext_calibrated_ext =
@@ -448,6 +450,7 @@ DeviceRoutes VulkanDevice::probe_routes(const gfx::route_flags disabled,
   out.buffer_marker = ext_buffer_marker;
   out.non_semantic_info = out.core_13 || ext_non_semantic_info;
   out.host_query_reset = out.core_12 && features12.hostQueryReset;
+  out.memory_budget = ext_memory_budget;
   out.calibrated_timestamps = ext_calibrated_khr ? VulkanCalibrationRoute::Khr
                               : ext_calibrated_ext
                                   ? VulkanCalibrationRoute::Ext
@@ -1196,6 +1199,8 @@ bool VulkanDevice::create_logical_device(
         VK_KHR_PIPELINE_EXECUTABLE_PROPERTIES_EXTENSION_NAME);
   }
 
+  if (m_routes.memory_budget)
+    device_extensions.push_back(VK_EXT_MEMORY_BUDGET_EXTENSION_NAME);
 #if !NX_BUILD_SHIPPING
   if (m_routes.host_query_reset)
     features12.hostQueryReset = VK_TRUE;
@@ -1441,6 +1446,8 @@ bool VulkanDevice::create_allocator() {
   // Buffers can expose GPU addresses, so the allocator must allocate memory
   // with the matching flag.
   info.flags = VMA_ALLOCATOR_CREATE_BUFFER_DEVICE_ADDRESS_BIT;
+  if (m_routes.memory_budget)
+    info.flags |= VMA_ALLOCATOR_CREATE_EXT_MEMORY_BUDGET_BIT;
 
   NX_VK_DEVICE_TRY(*this, vmaCreateAllocator(&info, &m_allocator));
   return true;

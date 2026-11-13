@@ -323,7 +323,11 @@ answers false. Values are ticks of `device_caps::timestamp_period_ns`, where
 `memory_stats(dev)` (`nx/gfx/memory.h`), from any thread and cheap per frame,
 gives each memory heap's used, budget and size (up to `GPU_MOST_HEAPS`) and
 totals for buffers, textures and placed-resource heaps; a texture in a heap
-counts under the heap. `set_resource_events(dev, true)` (off by default)
+counts under the heap. On Vulkan, where the device has
+`VK_EXT_memory_budget`, used and budget are the driver's figures for the
+whole process (its swapchain and the driver's own allocations too, as the
+OS counts them), fetched again each frame; without it, the allocator's own
+blocks. `set_resource_events(dev, true)` (off by default)
 keeps an event per creation and destruction: kind, bytes, an id shared by
 both, a name cut to 46 bytes, and a time on `ticks_ns`; a destruction is
 stamped when the GPU has finished with the resource. `read_resource_events`

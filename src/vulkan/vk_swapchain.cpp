@@ -763,6 +763,8 @@ bool VulkanDevice::open_frame(VulkanCommandContext &out_context) {
     return false;
   collect_garbage(completed);
   m_uploader.reclaim();
+  // A new frame index fetches the driver's budget (memory_stats).
+  vmaSetCurrentFrameIndex(m_allocator, ++m_allocator_frame);
 
   const VkCommandBuffer cmd = open_frame_slot(frame);
   if (cmd == VK_NULL_HANDLE)
