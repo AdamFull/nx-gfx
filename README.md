@@ -1,13 +1,12 @@
 # nx gfx
 
 A C++20 graphics library over Vulkan (Metal on Apple platforms) and the Slang
-shader library that goes with it. It is the nx2d engine's GPU layer, usable on
-its own: bindless resources, buffer device addresses, dynamic rendering,
-asynchronous pipeline compilation, presentation, uploads and readbacks,
-acceleration structures for inline ray queries and a software BVH built on
-fiber jobs where there are none, GPU crash capture and timestamps, behind
-free functions in `nx::gfx` over two opaque types, `device` and
-`command_list`.
+shader library that goes with it: bindless resources, buffer device
+addresses, dynamic rendering, asynchronous pipeline compilation,
+presentation, uploads and readbacks, acceleration structures for inline ray
+queries and a software BVH built on fiber jobs where there are none, GPU
+crash capture, timestamps and memory statistics, behind free functions in
+`nx::gfx` over two opaque types, `device` and `command_list`.
 
 It builds on [nx-foundation](https://github.com/AdamFull/nx-foundation), whose
 types (`nx::string_view`, `nx::result`, `nx::future`, `nx::thread_pool`,
@@ -71,7 +70,7 @@ in the public headers names a backend type.
 | `src/` | the implementation; `src/vulkan/`, `src/metal/` hold the backends |
 | `cmake/NxGfxShaders.cmake` | `nx_gfx_compile_slang`, to build shaders against the library |
 | `tests/` | `nx_gfx_tests`, on nx-foundation's nxtest |
-| `docs/guide.md` | the contracts behind the API: lifetimes, routes, shared types, frames, holds, native interop, crash reports |
+| `docs/guide.md` | the contracts behind the API: design, routes, states, bindless ABI, shared types, pipelines, frames, timing and memory, ray tracing, native interop, crash reports |
 
 ## Shaders
 
@@ -80,42 +79,36 @@ Shaders import `nxg_core` (the bindless tables, the null page, `nx_readable`),
 (`NxSampler`, `NxTexture2D<T>` and the other handles), `nxg_ray` (`NxScene`,
 `NxRay`, `IRayShade` and `nx_trace`, inline ray queries, and `NxSoftwareScene`,
 the same trace walking a software BVH) and `nxg_bvh` (refitting a software
-bottom level whose vertices moved). A struct both languages
-see is declared once in a header that starts from `nx/gfx/shaders/interop.h`;
-its rules are in that header. Its `float4` and the rest are plain structs
-unless `NX_GFX_INTEROP_MATH_TYPES` names a header supplying the consumer's own
-(with `NX_GFX_INTEROP_MATH_LIBRARIES` for what that header needs), defined for
-every target that links the library.
+bottom level whose vertices moved, a software top level built on the GPU). A
+struct both languages see is declared once in a header that starts from
+`nx/gfx/shaders/interop.h`; the guide gives the rules and
+`NX_GFX_INTEROP_MATH_TYPES`.
 
 `nx_gfx_compile_slang(<target> <out_dir> <include_dirs> <sources>...)`
-compiles with the flags the library is validated with:
+writes `<out_dir>/<name>.spv` (`.metallib` on Apple) and its reflection,
+`<name>.refl.json`, per source, with the flags the library is validated with:
 `-target spirv -emit-spirv-directly -fvk-use-entrypoint-name -profile
 spirv_1_3`, or `-target metallib -DNX_TARGET_METAL=1` on Apple, then runs
-each SPIR-V module through `nx::gfx::normalize_spirv` with the `nx_gfx_spirv`
-host tool (`NX_GFX_SPIRV_TOOL` names a host build when cross-compiling).
-slangc and the tool are two build steps: slangc reruns only when a source its
-depfile names changes, and relinking `nx_gfx_spirv` reruns just the
-normalization.
+each SPIR-V module through `nx::gfx::normalize_spirv` with the host tool
+`nx_gfx_spirv normalize <in> <out>`, built unless cross-compiling; a cross
+build names a host build in `NX_GFX_SPIRV_TOOL`. slangc and the tool are two
+build steps: slangc reruns only when a source its depfile names changes, and
+relinking `nx_gfx_spirv` reruns just the normalization.
 `NX_GFX_SHADER_INCLUDE_DIRS` is the include path for a consumer's own
 pipeline, which calls `normalize_spirv` itself; the guide says why.
 
 ## Platforms
 
 Vulkan 1.1 with buffer device addresses and descriptor indexing on Windows,
-Linux and Android; Metal on macOS and iOS. A Vulkan device without dynamic
-rendering records through render passes over imageless framebuffers instead;
-`device_caps::dynamic_rendering` says which. `device_desc::disable_routes` (or
-`NX_GFX_DISABLE_ROUTES=dynamic_rendering`, outside Shipping) puts a device on
-the fallback, so it is tested on any machine: the suite runs again that way
-under the ctest label `routes`. Descriptor heaps
-(`VK_EXT_descriptor_heap`) can hold the bindless slots instead of a descriptor
-set where asked for (`device_desc::enable_routes`); the guide says why that
-route is opt-in. The Metal backend is maintained with
-the Vulkan one but is not exercised by this repository's tests off Apple
-hardware.
+Linux and Android; Metal on macOS and iOS. The backend is chosen at link time.
+A Vulkan device without dynamic rendering records through render passes, and
+descriptor heaps are an opt-in route; the guide's "Vulkan routes" lists the
+required features and how to force each route.
 
 ## Tests
 
 `NX_GFX_TESTS` (on when built on its own) builds `nx_gfx_tests`, registered
-with ctest under the label `gfx`. Tests that need a device skip where none can
-be made.
+with ctest under the label `gfx`, and again per Vulkan route under `routes`.
+Tests that need a device skip where none can be made. The Metal backend is
+maintained with the Vulkan one but is not exercised by these tests off Apple
+hardware.
