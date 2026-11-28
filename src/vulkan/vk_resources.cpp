@@ -1,5 +1,6 @@
 
 #include "src/vulkan/vk_device.h"
+#include "src/barrier_range.h"
 
 #include "core/foundation/diagnostics/diagnostic.h"
 #include "core/foundation/diagnostics/log.h"
@@ -960,7 +961,15 @@ void VulkanCommandContext::barrier(const gfx::texture_barrier *textures,
     // record could be overwritten by one that the GPU runs before it.
     NX_ASSERT(tracking != gfx::state_tracking::Update || m_slot == nullptr,
               "a split recording cannot track texture state");
-    if (tracking == gfx::state_tracking::Update && m_slot == nullptr)
+    // One state stands for every subresource, so a barrier over part of the
+    // texture cannot be what it becomes.
+    NX_ASSERT(tracking != gfx::state_tracking::Update ||
+                  gfx::detail::covers_texture(desc, texture->mip_levels,
+                                              texture->layers),
+              "a barrier over part of a texture cannot track its state");
+    if (tracking == gfx::state_tracking::Update && m_slot == nullptr &&
+        gfx::detail::covers_texture(desc, texture->mip_levels,
+                                    texture->layers))
       texture->state = desc.to;
   }
 

@@ -6,7 +6,21 @@
 #include "nx/gfx/gfx.h"
 #include "nx/gfx/native.h"
 #include "owned_device.h"
+#include "src/barrier_range.h"
 #include "validation_errors.h"
+
+TEST_CASE("rhi barrier: only a barrier over every mip and layer stands for "
+          "the texture") {
+  using nx::gfx::detail::covers_texture;
+  const nx::gfx::texture_barrier whole{};
+  CHECK(covers_texture(whole, 4, 6));
+  CHECK(covers_texture({.mip_count = 4, .layer_count = 6}, 4, 6));
+  CHECK_FALSE(covers_texture({.base_mip = 1}, 4, 6));
+  CHECK_FALSE(covers_texture({.mip_count = 3}, 4, 6));
+  CHECK_FALSE(covers_texture({.base_layer = 2}, 4, 6));
+  CHECK_FALSE(covers_texture({.layer_count = 5}, 4, 6));
+  CHECK(covers_texture({.base_mip = 0, .mip_count = 1}, 1, 1));
+}
 
 #if defined(NX_RHI_VULKAN)
 

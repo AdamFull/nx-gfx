@@ -1,7 +1,9 @@
 
 #include "src/metal/mtl_internal.h"
 #include "src/metal/mtl_gpu_crash.h"
+#include "src/barrier_range.h"
 
+#include "core/foundation/diagnostics/diagnostic.h"
 #include "core/foundation/fibers/scheduler.h"
 #include "core/foundation/strings/format.h"
 
@@ -1493,7 +1495,16 @@ void MetalCommandContext::barrier(const gfx::texture_barrier *textures,
   // Metal tracks read-after-write hazards between encoders itself, so there is no barrier to
   // record.
   for (u32 i = 0; i < texture_count; ++i) {
-    if (MetalTexture *texture = m_state->textures.try_get(textures[i].texture))
+    MetalTexture *texture = m_state->textures.try_get(textures[i].texture);
+    if (texture == nullptr || textures[i].to == texture->state)
+      continue;
+    // One state stands for every subresource, so a barrier over part of the
+    // texture cannot be what it becomes.
+    NX_ASSERT(gfx::detail::covers_texture(textures[i], texture->mip_levels,
+                                          texture->layers),
+              "a barrier over part of a texture cannot track its state");
+    if (gfx::detail::covers_texture(textures[i], texture->mip_levels,
+                                    texture->layers))
       texture->state = textures[i].to;
   }
 

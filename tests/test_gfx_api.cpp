@@ -239,6 +239,54 @@ TEST_CASE("gfx: a headless frame's list copies one buffer into another") {
   gfx::destroy_buffer(dev, source);
 }
 
+TEST_CASE("gfx: a barrier naming every mip advances the texture's state, one "
+          "over part of it that skips tracking does not") {
+  Device fixture;
+  if (fixture.dev == nullptr)
+    SKIP("no usable device");
+  gfx::device &dev = *fixture.dev;
+
+  const gfx::texture_handle texture = gfx::create_texture(
+      dev, {.name = "tracked mips",
+            .format = gfx::format::RGBA8_UNORM,
+            .width = 8,
+            .height = 8,
+            .mip_levels = 3,
+            .usage = gfx::texture_usage::Sampled | gfx::texture_usage::CopyDst});
+  REQUIRE(texture.valid());
+
+  gfx::command_list *cmd = gfx::begin_headless_frame(dev);
+  REQUIRE(cmd != nullptr);
+  gfx::barrier(*cmd, gfx::texture_barrier{.texture = texture,
+                                          .to = gfx::resource_state::CopyDst});
+  CHECK(gfx::texture_state(dev, texture) == gfx::resource_state::CopyDst);
+  gfx::barrier(*cmd,
+               gfx::texture_barrier{.texture = texture,
+                                    .to = gfx::resource_state::ShaderReadOnly,
+                                    .base_mip = 0,
+                                    .mip_count = 3});
+  CHECK(gfx::texture_state(dev, texture) ==
+        gfx::resource_state::ShaderReadOnly);
+
+  const gfx::texture_barrier mip{.texture = texture,
+                                 .from = gfx::resource_state::ShaderReadOnly,
+                                 .to = gfx::resource_state::CopyDst,
+                                 .base_mip = 1,
+                                 .mip_count = 1};
+  gfx::barrier(*cmd, &mip, 1, nullptr, 0, gfx::state_tracking::Skip);
+  const gfx::texture_barrier back{.texture = texture,
+                                  .from = gfx::resource_state::CopyDst,
+                                  .to = gfx::resource_state::ShaderReadOnly,
+                                  .base_mip = 1,
+                                  .mip_count = 1};
+  gfx::barrier(*cmd, &back, 1, nullptr, 0, gfx::state_tracking::Skip);
+  CHECK(gfx::texture_state(dev, texture) ==
+        gfx::resource_state::ShaderReadOnly);
+  REQUIRE(gfx::end_headless_frame(dev));
+
+  gfx::destroy_texture(dev, texture);
+}
+
 TEST_CASE("gfx: each list of a split is its own, and a frame splits twice") {
   Device fixture;
   if (fixture.dev == nullptr)

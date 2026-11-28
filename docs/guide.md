@@ -102,9 +102,12 @@ The caller places barriers (normally its render graph): `barrier` takes
 `from` one `resource_state` `to` another. `Undefined` is valid only as a
 source; `discard` drops a texture's contents. A barrier from a written state
 to itself orders the accesses on either side. The device tracks each
-texture's state (`texture_state`), which a barrier advances unless it passes
-`state_tracking::Skip`, for a caller that owns the timeline across threads
-and sets it with `set_texture_state`. The three `AccelerationStructure*`
+texture's state (`texture_state`), one for all its mips and layers, which a
+barrier advances unless it passes `state_tracking::Skip`, for a caller that
+owns the timeline across threads and sets it with `set_texture_state`. Only a
+barrier over the whole texture may advance it; one over part of it passes
+`Skip`, names its `from`, and the caller sets the state once every part
+agrees again. The three `AccelerationStructure*`
 states are under Acceleration structures.
 
 ## Bindless resources
