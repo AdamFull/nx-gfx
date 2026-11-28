@@ -343,7 +343,7 @@ VulkanDevice::create_compacted_size_pool(const u32 count) {
     return {};
   set_object_name(vk_handle_value(queries.pool), VK_OBJECT_TYPE_QUERY_POOL,
                   "compacted sizes");
-  return m_query_pools.insert(queries);
+  return m_query_pools.insert(std::move(queries));
 }
 
 bool VulkanDevice::read_compacted_sizes(const gfx::query_pool_handle handle,

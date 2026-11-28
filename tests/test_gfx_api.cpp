@@ -135,6 +135,44 @@ TEST_CASE("gfx: buffer bytes go up and come back") {
   gfx::destroy_buffer(dev, buffer);
 }
 
+TEST_CASE("gfx: a device shut down with a heap still made frees it") {
+  Device fixture;
+  if (fixture.dev == nullptr)
+    SKIP("no usable device");
+  const gfx::heap_handle heap =
+      gfx::create_heap(*fixture.dev, {.name = "left", .size = 1 << 20});
+  CHECK(heap.valid());
+}
+
+TEST_CASE("gfx: a query pool destroyed under a hold stays until the held work "
+          "is released") {
+  Device fixture;
+  if (fixture.dev == nullptr)
+    SKIP("no usable device");
+  gfx::device &dev = *fixture.dev;
+  if (!gfx::caps(dev).timestamps)
+    SKIP("no timestamps");
+
+  const gfx::query_pool_handle pool = gfx::create_timestamp_pool(dev, 1);
+  REQUIRE(pool.valid());
+  gfx::command_list *cmd = gfx::begin_headless_frame(dev);
+  REQUIRE(cmd != nullptr);
+  gfx::reset_queries(*cmd, pool, 0, 1);
+  gfx::write_timestamp(*cmd, pool, 0);
+  REQUIRE(gfx::end_headless_frame(dev));
+  gfx::wait_idle(dev);
+  u64 stamp = 0;
+  REQUIRE(gfx::read_timestamps(dev, pool, {&stamp, 1}));
+
+  gfx::hold_retirements(dev, 1);
+  gfx::destroy_query_pool(dev, pool);
+  gfx::wait_idle(dev);
+  CHECK(gfx::read_timestamps(dev, pool, {&stamp, 1}));
+  gfx::release_retirements(dev, 1);
+  gfx::wait_idle(dev);
+  CHECK_FALSE(gfx::read_timestamps(dev, pool, {&stamp, 1}));
+}
+
 TEST_CASE("gfx: uploads that overrun the staging ring wait for it and land") {
   Device fixture;
   if (fixture.dev == nullptr)

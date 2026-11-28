@@ -1665,13 +1665,21 @@ void VulkanDevice::shutdown() noexcept {
       vmaDestroyBuffer(m_allocator, buf.buffer, buf.allocation);
   });
   m_buffers.clear();
-  for (VulkanSampler &sampler : m_samplers)
+  // After the textures and buffers placed in them.
+  m_heaps.for_each([&](VulkanHeap &heap) {
+    if (heap.allocation != VK_NULL_HANDLE)
+      vmaFreeMemory(m_allocator, heap.allocation);
+  });
+  m_heaps.clear();
+  m_samplers.for_each([&](VulkanSampler &sampler) {
     if (sampler.sampler != VK_NULL_HANDLE)
       vkDestroySampler(m_device, sampler.sampler, nullptr);
+  });
   m_samplers.clear();
-  for (VulkanQueryPool &queries : m_query_pools)
+  m_query_pools.for_each([&](VulkanQueryPool &queries) {
     if (queries.pool != VK_NULL_HANDLE)
       vkDestroyQueryPool(m_device, queries.pool, nullptr);
+  });
   m_query_pools.clear();
   for (VulkanShader &shader : m_shaders)
     if (shader.module != VK_NULL_HANDLE)
@@ -1886,8 +1894,6 @@ void VulkanDevice::destroy_texture_now(VulkanTexture &texture) noexcept {
     free_rw_slot(slot);
   for (const VkImageView uav : texture.uavs)
     vkDestroyImageView(m_device, uav, nullptr);
-  for (const VkImageView retired : texture.retired_srvs)
-    vkDestroyImageView(m_device, retired, nullptr);
   if (texture.srv != VK_NULL_HANDLE)
     vkDestroyImageView(m_device, texture.srv, nullptr);
   if (texture.rtv != VK_NULL_HANDLE)
@@ -2007,7 +2013,7 @@ void VulkanDevice::collect_garbage(
       vkDestroyImageView(m_device, pending.view, nullptr);
     } else {
       if (texture->srv != VK_NULL_HANDLE)
-        texture->retired_srvs.push_back(texture->srv);
+        retire({.view = texture->srv});
       texture->srv = pending.view;
       texture->sampled_base_mip = pending.base_mip;
       write_texture_descriptor(nx::cast<u32>(pending.texture.index()),
@@ -2055,6 +2061,13 @@ void VulkanDevice::collect_garbage(
     if (VulkanPipeline *pipeline = m_pipelines.try_get(pending.pipeline)) {
       vkDestroyPipeline(m_device, pipeline->pipeline, nullptr);
       m_pipelines.erase(pending.pipeline);
+    }
+    if (pending.view != VK_NULL_HANDLE)
+      vkDestroyImageView(m_device, pending.view, nullptr);
+    if (VulkanQueryPool *queries = m_query_pools.try_get(pending.query_pool)) {
+      if (queries->pool != VK_NULL_HANDLE)
+        vkDestroyQueryPool(m_device, queries->pool, nullptr);
+      m_query_pools.erase(pending.query_pool);
     }
     if (VulkanHeap *heap = m_heaps.try_get(pending.heap)) {
       m_ledger.destroyed(gfx::gpu_resource_kind::MemoryHeap,
@@ -2145,7 +2158,7 @@ void VulkanDevice::describe_loss(gfx::gpu_crash_report &out) {
   out.description.append(nx::format(
       "; frames {} submitted, {} done{}; this frame waits uploads to {}; "
       "uploads {} submitted, {} done{}",
-      m_timeline_value, frames,
+      m_timeline_value.load(), frames,
       read_frames == VK_SUCCESS && frames != ~u64{0} ? "" : " (unread)",
       m_frame_upload_wait, m_uploader.submitted_value(), uploads,
       read_uploads == VK_SUCCESS && uploads != ~u64{0} ? "" : " (unread)"));

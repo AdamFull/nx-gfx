@@ -339,7 +339,7 @@ gfx::heap_handle VulkanDevice::create_heap(const gfx::heap_desc &desc) {
     vmaSetAllocationName(m_allocator, heap.allocation, allocation_name.c_str());
   }
   const nx::scoped_lock<nx::mutex> held(m_garbage_lock);
-  const gfx::heap_handle handle = m_heaps.insert(heap);
+  const gfx::heap_handle handle = m_heaps.insert(std::move(heap));
   m_ledger.created(gfx::gpu_resource_kind::MemoryHeap, handle.raw(), desc.size,
                    desc.name);
   return handle;
@@ -684,7 +684,7 @@ VulkanDevice::create_sampler(const gfx::sampler_desc &desc) {
   bool fits = false;
   {
     const nx::scoped_lock<nx::mutex> held(m_garbage_lock);
-    handle = m_samplers.insert(sampler);
+    handle = m_samplers.insert(std::move(sampler));
     fits = handle.index() < m_bindless.max_samplers;
     if (!fits)
       m_samplers.erase(handle);
@@ -724,17 +724,15 @@ gfx::query_pool_handle VulkanDevice::create_timestamp_pool(const u32 count) {
     return {};
   set_object_name(vk_handle_value(queries.pool), VK_OBJECT_TYPE_QUERY_POOL,
                   "render graph timestamps");
-  return m_query_pools.insert(queries);
+  return m_query_pools.insert(std::move(queries));
 }
 
 void VulkanDevice::destroy_query_pool(
     const gfx::query_pool_handle handle) noexcept {
-  VulkanQueryPool *const queries = m_query_pools.try_get(handle);
-  if (queries == nullptr)
+  const nx::scoped_lock<nx::mutex> held(m_garbage_lock);
+  if (!m_query_pools.contains(handle))
     return;
-  if (queries->pool != VK_NULL_HANDLE)
-    vkDestroyQueryPool(m_device, queries->pool, nullptr);
-  m_query_pools.erase(handle);
+  retire({.query_pool = handle});
 }
 
 bool VulkanDevice::read_timestamps(const gfx::query_pool_handle handle,

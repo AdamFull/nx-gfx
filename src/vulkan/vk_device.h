@@ -56,7 +56,6 @@ struct VulkanTexture {
   VkImage image = VK_NULL_HANDLE;
   VkImageView srv = VK_NULL_HANDLE;
   VkImageView rtv = VK_NULL_HANDLE;
-  nx::small_vector<VkImageView, 4> retired_srvs;
   nx::small_vector<VkImageView, 12> uavs;
   nx::small_vector<u32, 12> uav_indices;
   VmaAllocation allocation = VK_NULL_HANDLE;
@@ -965,7 +964,9 @@ private:
   u64 m_pipeline_cache_limit = 0;
 
   VkSemaphore m_timeline = VK_NULL_HANDLE;
-  u64 m_timeline_value = 0;
+  /// Advanced only by the submitting thread; read by any thread that
+  /// retires or holds a resource.
+  std::atomic<u64> m_timeline_value{0};
   std::atomic<u64> m_report_frame{0};
   nx::small_vector<FrameContext, 3> m_frames;
   /// Guards the recorders and idle lists of the frame being recorded.
@@ -984,9 +985,9 @@ private:
   nx::sync_slot_map<VulkanAccelerationStructure,
                     gfx::acceleration_structure_handle>
       m_acceleration_structures;
-  nx::slot_map<VulkanSampler, gfx::sampler_handle> m_samplers;
-  nx::slot_map<VulkanQueryPool, gfx::query_pool_handle> m_query_pools;
-  nx::slot_map<VulkanHeap, gfx::heap_handle> m_heaps;
+  nx::sync_slot_map<VulkanSampler, gfx::sampler_handle> m_samplers;
+  nx::sync_slot_map<VulkanQueryPool, gfx::query_pool_handle> m_query_pools;
+  nx::sync_slot_map<VulkanHeap, gfx::heap_handle> m_heaps;
   nx::slot_map<VulkanShader, gfx::shader_handle> m_shaders;
   nx::sync_slot_map<VulkanPipeline, gfx::pipeline_handle> m_pipelines;
 
@@ -1020,6 +1021,9 @@ private:
     gfx::sampler_handle sampler;
     gfx::pipeline_handle pipeline;
     gfx::heap_handle heap;
+    gfx::query_pool_handle query_pool;
+    /// A sampled view a narrower or wider one replaced.
+    VkImageView view = VK_NULL_HANDLE;
     /// Destroyed before `buffer`, its storage.
     gfx::acceleration_structure_handle acceleration_structure;
     /// The held frame work it waits on first; 0 once only the timeline is left.
