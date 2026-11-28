@@ -204,9 +204,11 @@ VulkanDevice::create_texture(const gfx::texture_desc &desc) {
   VmaAllocationInfo allocation_info{};
   vmaGetAllocationInfo(m_allocator, texture.allocation, &allocation_info);
   const gfx::texture_handle handle = m_textures.insert(std::move(texture));
+  VulkanTexture &stored = *m_textures.try_get(handle);
+  if (!claim_texture_slot(handle, stored))
+    return {};
   m_ledger.created(gfx::gpu_resource_kind::Texture, handle.raw(),
                    allocation_info.size, desc.name);
-  VulkanTexture &stored = *m_textures.try_get(handle);
   set_object_name(vk_handle_value(stored.image), VK_OBJECT_TYPE_IMAGE,
                   desc.name);
 
@@ -264,9 +266,11 @@ VulkanDevice::wrap_texture(const gfx::vk::wrapped_image &image) {
 
   texture.name = nx::string(image.name);
   const gfx::texture_handle handle = m_textures.insert(std::move(texture));
+  VulkanTexture &stored = *m_textures.try_get(handle);
+  if (!claim_texture_slot(handle, stored))
+    return {};
   m_ledger.created(gfx::gpu_resource_kind::Texture, handle.raw(), 0,
                    image.name);
-  VulkanTexture &stored = *m_textures.try_get(handle);
   set_object_name(vk_handle_value(stored.image), VK_OBJECT_TYPE_IMAGE,
                   image.name);
   write_texture_descriptor(nx::cast<u32>(handle.index()), stored);
@@ -403,8 +407,10 @@ VulkanDevice::create_texture_in_heap(const gfx::texture_desc &desc,
 
   texture.name = nx::string(desc.name);
   const gfx::texture_handle handle = m_textures.insert(std::move(texture));
-  m_ledger.created(gfx::gpu_resource_kind::Texture, handle.raw(), 0, desc.name);
   VulkanTexture &stored = *m_textures.try_get(handle);
+  if (!claim_texture_slot(handle, stored))
+    return {};
+  m_ledger.created(gfx::gpu_resource_kind::Texture, handle.raw(), 0, desc.name);
   set_object_name(vk_handle_value(stored.image), VK_OBJECT_TYPE_IMAGE,
                   desc.name);
 
@@ -675,9 +681,19 @@ VulkanDevice::create_sampler(const gfx::sampler_desc &desc) {
   }
 
   gfx::sampler_handle handle;
+  bool fits = false;
   {
     const nx::scoped_lock<nx::mutex> held(m_garbage_lock);
     handle = m_samplers.insert(sampler);
+    fits = handle.index() < m_bindless.max_samplers;
+    if (!fits)
+      m_samplers.erase(handle);
+  }
+  if (!fits) {
+    nx::loge(nx::log::rhi, "create_sampler('{}'): all {} sampler slots taken",
+             desc.name, m_bindless.max_samplers);
+    vkDestroySampler(m_device, sampler.sampler, nullptr);
+    return {};
   }
   set_object_name(vk_handle_value(sampler.sampler), VK_OBJECT_TYPE_SAMPLER,
                   desc.name);

@@ -371,6 +371,19 @@ void VulkanDevice::destroy_bindless() noexcept {
   m_bindless = {};
 }
 
+bool VulkanDevice::claim_texture_slot(const gfx::texture_handle handle,
+                                      VulkanTexture &texture) noexcept {
+  if (texture.srv == VK_NULL_HANDLE || handle.index() < m_bindless.max_textures)
+    return true;
+  nx::loge(nx::log::rhi, "'{}': all {} texture slots taken", texture.name,
+           m_bindless.max_textures);
+  // A failed create leaves an imported image with its caller.
+  texture.release = nullptr;
+  destroy_texture_now(texture);
+  m_textures.erase(handle);
+  return false;
+}
+
 void VulkanDevice::write_texture_descriptor(
     const u32 index, const VulkanTexture &texture) noexcept {
   if (index >= m_bindless.max_textures) {

@@ -887,6 +887,10 @@ private:
   [[nodiscard]] VkResult wait_timeline(u64 value) noexcept;
   void destroy_texture_now(VulkanTexture &texture) noexcept;
 
+  /// False once the texture is destroyed: a sampled view whose pool index lies
+  /// past the bindless array would be read out of bounds.
+  [[nodiscard]] bool claim_texture_slot(gfx::texture_handle handle,
+                                        VulkanTexture &texture) noexcept;
   void write_texture_descriptor(u32 index,
                                 const VulkanTexture &texture) noexcept;
   void write_rw_texture_descriptor(u32 index, const VulkanTexture &texture,

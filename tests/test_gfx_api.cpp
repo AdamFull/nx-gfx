@@ -1,5 +1,6 @@
 #include "framework/nxtest.h"
 
+#include "nx/gfx/bindless.h"
 #include "nx/gfx/commands.h"
 #include "nx/gfx/device.h"
 #include "nx/gfx/frame.h"
@@ -85,6 +86,31 @@ TEST_CASE("gfx: a device whose driver cannot load is refused, and says why") {
   CHECK(made.error().report.failure == gfx::device_init_failure::Failed);
   CHECK(nx::string_view(made.error().message).find("empty driver") !=
         nx::string_view::npos);
+}
+#endif
+
+#if defined(NX_RHI_VULKAN)
+TEST_CASE("gfx: a sampler past the bindless array is refused") {
+  Device fixture;
+  if (fixture.dev == nullptr)
+    SKIP("no usable device");
+  gfx::device &dev = *fixture.dev;
+
+  std::vector<gfx::sampler_handle> made;
+  bool refused = false;
+  for (u32 i = 0; i <= gfx::MAX_BINDLESS_SAMPLERS && !refused; ++i) {
+    const gfx::sampler_handle sampler =
+        gfx::create_sampler(dev, {.name = "filler"});
+    if (!sampler.valid()) {
+      refused = true;
+      break;
+    }
+    CHECK(gfx::sampler_index(dev, sampler) < gfx::MAX_BINDLESS_SAMPLERS);
+    made.push_back(sampler);
+  }
+  CHECK(refused);
+  for (const gfx::sampler_handle sampler : made)
+    gfx::destroy_sampler(dev, sampler);
 }
 #endif
 
