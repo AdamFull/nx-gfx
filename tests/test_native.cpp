@@ -181,7 +181,7 @@ TEST_CASE("rhi native: commands recorded into the device's own command "
   auto code = nx::fs::file_read(nx::fs::path_view(base + ".spv"));
   auto refl = nx::fs::file_read_text(nx::fs::path_view(base + ".refl.json"));
   if (!code.has_value() || !refl.has_value())
-    SKIP("test shaders are not built in this configuration");
+    SKIP_UNBUILT("test shaders are not built in this configuration");
   REQUIRE(gfx::BINDLESS_SET == 0);
 
   const gfx::native_device native = gfx::native(device);

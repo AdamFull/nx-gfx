@@ -130,7 +130,7 @@ TEST_CASE("gfx interop: the shader library's shared types have the same "
       nx::string(NX_GFX_TEST_SHADER_DIR) + "/gfx_interop_layout.refl.json";
   auto text = nx::fs::file_read_text(nx::fs::path_view(path));
   if (!text.has_value())
-    SKIP("test shaders are not built in this configuration");
+    SKIP_UNBUILT("test shaders are not built in this configuration");
   auto doc = nx::json::parse(text->view());
   REQUIRE(doc.has_value());
   const nx::json::value &root = doc.value();

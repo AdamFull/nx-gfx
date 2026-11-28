@@ -300,7 +300,7 @@ TEST_CASE("gfx ray: a top level over an instanced bottom level is traced "
   {
     Tracer tracer(device);
     if (!tracer.ready())
-      SKIP("test shaders are not built in this configuration");
+      SKIP_UNBUILT("test shaders are not built in this configuration");
     Scene scene(device);
     REQUIRE(scene.made());
     CHECK(gfx::acceleration_structure_address(device, scene.top) != 0u);
@@ -333,7 +333,7 @@ TEST_CASE("gfx ray: a triangle not made opaque counts only where the shade "
   {
     Tracer tracer(device);
     if (!tracer.ready())
-      SKIP("test shaders are not built in this configuration");
+      SKIP_UNBUILT("test shaders are not built in this configuration");
     Scene masked(device, gfx::acceleration_structure_flag::PreferFastTrace,
                  gfx::ray_geometry_flag::None);
     Scene opaque(device);
@@ -375,7 +375,7 @@ TEST_CASE("gfx ray: an update in place moves what the ray hits") {
   {
     Tracer tracer(device);
     if (!tracer.ready())
-      SKIP("test shaders are not built in this configuration");
+      SKIP_UNBUILT("test shaders are not built in this configuration");
     Scene scene(device, gfx::acceleration_structure_flag::PreferFastTrace |
                             gfx::acceleration_structure_flag::AllowUpdate);
     REQUIRE(scene.made());
@@ -423,7 +423,7 @@ TEST_CASE("gfx ray: a compacted copy is no larger and traces the same") {
   {
     Tracer tracer(device);
     if (!tracer.ready())
-      SKIP("test shaders are not built in this configuration");
+      SKIP_UNBUILT("test shaders are not built in this configuration");
     constexpr gfx::acceleration_structure_flags FLAGS =
         gfx::acceleration_structure_flag::PreferFastTrace |
         gfx::acceleration_structure_flag::AllowCompaction;
@@ -991,7 +991,7 @@ TEST_CASE("gfx ray: the software scene meets what the CPU reference and the "
   {
     ParityShader software_shader(device, "ray_scene_software");
     if (!software_shader.ready())
-      SKIP("test shaders are not built in this configuration");
+      SKIP_UNBUILT("test shaders are not built in this configuration");
     const nx::vector<float4> ray_data = parity_rays();
     const gfx::buffer_handle rays =
         gfx::create_buffer(device, {.name = "parity rays",
@@ -1272,7 +1272,7 @@ TEST_CASE("gfx bvh: a top level built on the GPU meets what the one built "
     ParityShader software_shader(device, "ray_scene_software");
     TopBuild top(device);
     if (!software_shader.ready() || !top.ready())
-      SKIP("test shaders are not built in this configuration");
+      SKIP_UNBUILT("test shaders are not built in this configuration");
     const nx::vector<float4> ray_data = parity_rays();
     const gfx::buffer_handle rays =
         gfx::create_buffer(device, {.name = "top rays",
@@ -1360,7 +1360,7 @@ TEST_CASE("gfx bvh: a top level built on the GPU holds an instance half the "
   {
     TopBuild top(device);
     if (!top.ready())
-      SKIP("test shaders are not built in this configuration");
+      SKIP_UNBUILT("test shaders are not built in this configuration");
     // A floor under a grid of small squares at heights of their own, its
     // centre among theirs: by its centre alone it would sort into the middle
     // of theirs.
@@ -1573,7 +1573,7 @@ TEST_CASE("gfx bvh refit: a block refitted on the GPU after its vertices move "
   {
     Refit refit(device);
     if (!refit.ready())
-      SKIP("test shaders are not built in this configuration");
+      SKIP_UNBUILT("test shaders are not built in this configuration");
     const nx::gfx::test::Soup soups[] = {nx::gfx::test::make_soup(2000, 111),
                                          nx::gfx::test::make_soup(1000, 112)};
     const gfx::bvh_geometry geometries[] = {
@@ -1626,7 +1626,7 @@ TEST_CASE("gfx bvh refit: a block whose vertices did not move refits to the "
   {
     Refit refit(device);
     if (!refit.ready())
-      SKIP("test shaders are not built in this configuration");
+      SKIP_UNBUILT("test shaders are not built in this configuration");
     const nx::gfx::test::Soup soup = nx::gfx::test::make_soup(5000, 121);
     const gfx::bvh_geometry geometry = nx::gfx::test::geometry_of(soup);
     auto built = gfx::build_bvh_here({&geometry, 1}, {.keep_bounds = true});
@@ -1654,7 +1654,7 @@ TEST_CASE("gfx bvh refit: a refit on the GPU leaves a block it cannot refit "
   {
     Refit refit(device);
     if (!refit.ready())
-      SKIP("test shaders are not built in this configuration");
+      SKIP_UNBUILT("test shaders are not built in this configuration");
     const nx::gfx::test::Soup soup = nx::gfx::test::make_soup(2000, 131);
     const nx::gfx::test::Soup shifted = moved(soup);
     const gfx::bvh_geometry geometry = nx::gfx::test::geometry_of(soup);
@@ -1700,7 +1700,7 @@ TEST_CASE("gfx ray: the software walk on the GPU meets nothing through a "
   {
     ParityShader software_shader(device, "ray_scene_software");
     if (!software_shader.ready())
-      SKIP("test shaders are not built in this configuration");
+      SKIP_UNBUILT("test shaders are not built in this configuration");
     const nx::vector<float4> ray_data = parity_rays();
     const gfx::buffer_handle rays =
         gfx::create_buffer(device, {.name = "kind rays",
@@ -1793,7 +1793,7 @@ TEST_CASE("gfx ray: the software walk on the GPU is watertight: a ray through "
   };
   ParityShader shader(device, "ray_scene_software");
   if (!shader.ready())
-    SKIP("test shaders are not built in this configuration");
+    SKIP_UNBUILT("test shaders are not built in this configuration");
 
   // A flat 8 by 8 grid of quads, x and y in [-1, 1], each split along its
   // diagonal, under one instance where it was built.
