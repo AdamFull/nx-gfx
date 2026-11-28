@@ -967,6 +967,9 @@ private:
   /// Advanced only by the submitting thread; read by any thread that
   /// retires or holds a resource.
   std::atomic<u64> m_timeline_value{0};
+  /// Takes back @p value, the last one advanced to, after its submit failed:
+  /// nothing will signal it, and a wait for it would never end.
+  void unwind_timeline(u64 value) noexcept;
   std::atomic<u64> m_report_frame{0};
   nx::small_vector<FrameContext, 3> m_frames;
   /// Guards the recorders and idle lists of the frame being recorded.

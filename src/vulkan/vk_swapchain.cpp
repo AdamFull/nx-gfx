@@ -551,6 +551,11 @@ gfx::texture_handle VulkanDevice::current_backbuffer(
              : gfx::texture_handle{};
 }
 
+void VulkanDevice::unwind_timeline(const u64 value) noexcept {
+  m_timeline_value.store(value - 1u);
+  m_report_frame.store(value - 1u, std::memory_order_release);
+}
+
 // A render job that would block in the driver waits on a blocking-service
 // thread, so its worker keeps running other jobs meanwhile.
 VkResult VulkanDevice::wait_timeline(const u64 value) noexcept {
@@ -883,6 +888,7 @@ bool VulkanDevice::submit_without_present() {
   if (!close_frame(frame, cmd_infos))
     return false;
 
+  const u64 slot_value = frame.timeline_value;
   ++m_timeline_value;
   m_report_frame.store(m_timeline_value, std::memory_order_release);
   frame.timeline_value = m_timeline_value;
@@ -922,8 +928,11 @@ bool VulkanDevice::submit_without_present() {
         vkQueueSubmit2KHR(m_queues[nx::cast<usize>(gfx::queue_type::Graphics)],
                           1, &submit, VK_NULL_HANDLE));
   }
-  if (submitted != VK_SUCCESS)
+  if (submitted != VK_SUCCESS) {
+    unwind_timeline(frame.timeline_value);
+    frame.timeline_value = slot_value;
     return false;
+  }
 
   if (NX_VK_DEVICE_CHECK(*this, wait_timeline(m_timeline_value)) != VK_SUCCESS)
     return false;
@@ -1037,6 +1046,7 @@ bool VulkanDevice::end_frame() {
     return false;
   }
 
+  const u64 slot_value = frame.timeline_value;
   ++m_timeline_value;
   m_report_frame.store(m_timeline_value, std::memory_order_release);
   frame.timeline_value = m_timeline_value;
@@ -1092,6 +1102,8 @@ bool VulkanDevice::end_frame() {
                           1, &submit, VK_NULL_HANDLE));
   }
   if (submitted != VK_SUCCESS) {
+    unwind_timeline(frame.timeline_value);
+    frame.timeline_value = slot_value;
     let_go();
     return false;
   }

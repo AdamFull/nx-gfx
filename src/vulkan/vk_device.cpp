@@ -1841,6 +1841,7 @@ void VulkanDevice::flush_uploads() noexcept {
                           1, &submit, VK_NULL_HANDLE));
   }
   if (submitted != VK_SUCCESS) {
+    unwind_timeline(value);
     vkDestroyCommandPool(m_device, pool, nullptr);
     return;
   }
