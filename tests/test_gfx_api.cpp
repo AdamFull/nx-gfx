@@ -73,6 +73,17 @@ TEST_CASE("gfx: a device made through the free functions reports its caps") {
   CHECK(gfx::device_status(dev) == gfx::gpu_device_status::Ready);
 }
 
+TEST_CASE("gfx: a device made without mesh shaders has none, where the GPU "
+          "has them too") {
+  auto made = gfx::create_device(
+      {.application_name = "nx gfx tests", .mesh_shaders = false});
+  if (!made)
+    SKIP("no usable device");
+  CHECK_FALSE(gfx::caps(*made.value()).mesh_shaders);
+  CHECK(gfx::device_status(*made.value()) == gfx::gpu_device_status::Ready);
+  gfx::destroy_device(made.value());
+}
+
 #if defined(NX_RHI_VULKAN)
 TEST_CASE("gfx: a device whose driver cannot load is refused, and says why") {
   const gfx::device_desc desc{

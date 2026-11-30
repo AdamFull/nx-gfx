@@ -64,6 +64,10 @@ struct device_desc {
   /// Routes a device takes only when asked, where it has them; outside
   /// Shipping, NX_GFX_ENABLE_ROUTES adds to it ("descriptor_heap").
   route_flags enable_routes = route::None;
+  /// False makes the device without mesh shaders where it has them
+  /// (device_caps::mesh_shaders is false), in every build: a player's way
+  /// past a driver that cannot compile them.
+  bool mesh_shaders = true;
 };
 
 struct device_caps {

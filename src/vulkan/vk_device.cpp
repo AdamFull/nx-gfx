@@ -693,9 +693,10 @@ bool VulkanDevice::select_physical_device() {
       continue;
     }
 
-    const DeviceRoutes routes =
+    DeviceRoutes routes =
         probe_routes(m_disabled_routes, m_enabled_routes, candidate,
                      props.properties, m_instance_api_version);
+    routes.mesh_shaders = routes.mesh_shaders && m_mesh_shaders_allowed;
     if (!routes.missing.empty()) {
       nx::string missing;
       for (const nx::string_view feature : routes.missing) {
@@ -1523,6 +1524,9 @@ bool VulkanDevice::init(const gfx::device_desc &desc) {
 #endif
   m_enabled_routes =
       desc.enable_routes | routes_from_environment("NX_GFX_ENABLE_ROUTES");
+  m_mesh_shaders_allowed = desc.mesh_shaders;
+  if (!m_mesh_shaders_allowed)
+    nx::logi(nx::log::rhi, "mesh shaders are turned off");
 #if !NX_BUILD_SHIPPING
   m_pipeline_representations =
       nx::os::environment_variable("NX_GFX_PIPELINE_REPRESENTATIONS")

@@ -86,6 +86,7 @@ that image without a sampler and its heap index is not constant.
 | --- | --- |
 | `device_desc::disable_routes`, `NX_GFX_DISABLE_ROUTES` | `dynamic_rendering`, `descriptor_heap`, `ray_queries`: take the fallback, so it is tested on any machine |
 | `device_desc::enable_routes`, `NX_GFX_ENABLE_ROUTES` | `descriptor_heap`: take the opt-in route where the device has it |
+| `device_desc::mesh_shaders` | `false` makes the device without mesh shaders (`device_caps::mesh_shaders` is false), in every build, for a driver that cannot compile them |
 | `NX_GFX_PIPELINE_STATISTICS` (any value) | each compile logs the driver's executable statistics (`pipeline '<name>' <executable>, <statistic> <value>, ...`), such as registers a thread takes; may slow compiles |
 | `NX_GFX_PIPELINE_REPRESENTATIONS=<folder>` | also writes each executable's representations (`<pipeline>.<executable>.<representation>.txt` or `.bin`); Mesa offers them, NVIDIA none |
 

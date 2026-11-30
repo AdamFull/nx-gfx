@@ -909,6 +909,7 @@ private:
   mutable VulkanRenderPasses m_render_passes;
   gfx::route_flags m_disabled_routes = gfx::route::None;
   gfx::route_flags m_enabled_routes = gfx::route::None;
+  bool m_mesh_shaders_allowed = true;
   /// Outside Shipping, NX_GFX_PIPELINE_STATISTICS asks each compile to log
   /// its pipeline's statistics, where the device has them; and
   /// NX_GFX_PIPELINE_REPRESENTATIONS, a folder, to write there too what the
