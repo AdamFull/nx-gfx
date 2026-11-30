@@ -165,6 +165,16 @@ TEST_CASE(
   CHECK(reporter.status() == gfx::gpu_device_status::Ready);
 }
 
+TEST_CASE("gpu crash: Detailed reports start Nsight Aftermath on no GPU but "
+          "NVIDIA's") {
+  for (const u32 vendor : {0x1002u, 0x8086u, 0x13b5u, 0x5143u, 0u}) {
+    gfx::detail::VulkanGpuCrashReporter reporter;
+    reporter.configure(gfx::gpu_crash_mode::Detailed, false, "test");
+    reporter.choose_tools(vendor);
+    CHECK_FALSE(reporter.aftermath().active());
+  }
+}
+
 TEST_CASE("gpu crash: Nsight Aftermath not started keeps nothing and adds "
           "nothing to a report") {
   gfx::detail::VulkanAftermath aftermath;

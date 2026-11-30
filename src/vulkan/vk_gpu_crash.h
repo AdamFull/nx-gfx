@@ -15,10 +15,13 @@ enum class VulkanFaultRoute : u8 { None, Khr, Ext };
 
 class VulkanGpuCrashReporter {
 public:
-  /// Starts Nsight Aftermath, where it is built in, when @p mode is
-  /// Detailed, naming dumps as @p application's.
+  /// @p application names Aftermath's dumps.
   void configure(gfx::gpu_crash_mode mode, bool break_on_validation_error,
                  nx::string_view application = {}) noexcept;
+  /// Once the physical device is chosen and before the device is made: a
+  /// Detailed reporter starts Nsight Aftermath, where it is built in, on an
+  /// NVIDIA GPU; any other vendor's GPU never loads it.
+  void choose_tools(u32 vendor_id) noexcept;
   void attach(VkDevice device, nx::string_view device_name,
               VulkanFaultRoute route, bool vendor_binary,
               bool address_tracking);
@@ -94,6 +97,7 @@ private:
   bool m_break_on_validation_error = false;
   bool m_vendor_binary = false;
   bool m_address_tracking = false;
+  nx::string m_application;
   VulkanPassLabels m_labels;
   VulkanAftermath m_aftermath;
 };

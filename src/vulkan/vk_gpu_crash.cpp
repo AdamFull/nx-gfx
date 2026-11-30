@@ -117,8 +117,13 @@ void VulkanGpuCrashReporter::configure(
   m_enabled = mode != gfx::gpu_crash_mode::Disabled;
   m_detailed = mode == gfx::gpu_crash_mode::Detailed;
   m_break_on_validation_error = break_on_validation_error;
-  if (m_detailed)
-    (void)m_aftermath.start(application);
+  m_application = nx::string(application);
+}
+
+void VulkanGpuCrashReporter::choose_tools(const u32 vendor_id) noexcept {
+  constexpr u32 NVIDIA = 0x10de;
+  if (m_detailed && vendor_id == NVIDIA)
+    (void)m_aftermath.start(m_application);
 }
 
 void VulkanGpuCrashReporter::attach(const VkDevice device,

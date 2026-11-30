@@ -762,6 +762,7 @@ bool VulkanDevice::select_physical_device() {
   vkGetPhysicalDeviceProperties(m_physical_device, &selected_properties);
   m_init_report.vendor_id = selected_properties.vendorID;
   m_init_report.device_id = selected_properties.deviceID;
+  m_gpu_crash.choose_tools(selected_properties.vendorID);
 
   VkPhysicalDeviceDescriptorIndexingProperties indexing{
       VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_DESCRIPTOR_INDEXING_PROPERTIES};
@@ -1593,14 +1594,18 @@ bool VulkanDevice::init(const gfx::device_desc &desc) {
     else if (m_routes.calibrated_timestamps == VulkanCalibrationRoute::Ext)
       calibrated = vkGetCalibratedTimestampsEXT;
 #endif
-    if (m_gpu_crash.enabled() && m_gpu_crash.detailed() &&
-        m_routes.buffer_marker)
-      (void)m_breadcrumbs.init(m_allocator);
     m_gpu_markers.init(m_device, nx::cast<u32>(m_frames.size()),
                        m_caps.timestamp_period_ns,
                        properties[graphics_family()].timestampValidBits,
                        copy_bits, calibrated, !m_caps.memoryless_attachments);
   }
+  if (m_gpu_crash.enabled() && m_gpu_crash.detailed() && m_routes.buffer_marker)
+    (void)m_breadcrumbs.init(m_allocator);
+  if (m_gpu_crash.detailed())
+    nx::logi(nx::log::rhi, "GPU breadcrumbs: {}",
+             m_gpu_crash.aftermath().active() ? "Nsight Aftermath"
+             : m_breadcrumbs.active()         ? "VK_AMD_buffer_marker"
+                                              : "none, the device fault only");
 #if NX_PROFILE_ENABLED
   if (m_caps.timestamps) {
     PFN_vkGetPhysicalDeviceCalibrateableTimeDomainsEXT domains = nullptr;
