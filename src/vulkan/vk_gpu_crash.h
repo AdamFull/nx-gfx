@@ -4,6 +4,7 @@
 #include "core/foundation/threading/sync.h"
 #include "nx/gfx/crash.h"
 #include "src/vulkan/vk_aftermath.h"
+#include "src/vulkan/vk_breadcrumbs.h"
 #include "src/vulkan/vk_common.h"
 
 #include <atomic>
@@ -29,6 +30,8 @@ public:
 
   [[nodiscard]] bool enabled() const noexcept { return m_enabled; }
   [[nodiscard]] VulkanAftermath &aftermath() noexcept { return m_aftermath; }
+  /// Names the debug groups breadcrumbs and checkpoints mark.
+  [[nodiscard]] VulkanPassLabels &labels() noexcept { return m_labels; }
   [[nodiscard]] bool detailed() const noexcept { return m_detailed; }
   [[nodiscard]] gfx::gpu_device_status status() const noexcept {
     return m_lost.load(std::memory_order_acquire)
@@ -91,6 +94,7 @@ private:
   bool m_break_on_validation_error = false;
   bool m_vendor_binary = false;
   bool m_address_tracking = false;
+  VulkanPassLabels m_labels;
   VulkanAftermath m_aftermath;
 };
 

@@ -1,5 +1,7 @@
 #include "src/vulkan/vk_breadcrumbs.h"
 
+#include "core/foundation/strings/format.h"
+
 #include <algorithm>
 #include <cstring>
 
@@ -20,6 +22,29 @@ constexpr usize NOT_STARTED_SHOWN = 3;
 }
 
 } // namespace
+
+u64 VulkanPassLabels::id(const nx::string_view name) noexcept {
+  try {
+    const nx::scoped_lock<nx::mutex> held(m_lock);
+    if (const auto found = m_ids.find(name); found != m_ids.end())
+      return found->second;
+    if (m_names.size() >= MOST)
+      return 0;
+    m_names.emplace_back(name);
+    const u64 id = m_names.size();
+    m_ids.emplace(nx::string(name), id);
+    return id;
+  } catch (...) {
+    return 0;
+  }
+}
+
+nx::string VulkanPassLabels::name(const u64 id) const {
+  const nx::scoped_lock<nx::mutex> held(m_lock);
+  if (id == 0 || id > m_names.size())
+    return nx::format("group {}", id);
+  return m_names[id - 1];
+}
 
 bool VulkanBreadcrumbs::init(const VmaAllocator allocator) {
   if (vkCmdWriteBufferMarkerAMD == nullptr)

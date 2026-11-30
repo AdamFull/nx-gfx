@@ -1293,8 +1293,9 @@ void VulkanCommandContext::push_debug_group(const nx::string_view name,
     m_device->gpu_profiler().begin_zone(*m_zones, m_cmd, name);
   if (m_markers != nullptr)
     m_device->gpu_markers().push(*m_markers, m_cmd, name, m_in_render_pass);
-  m_breadcrumbs.push_back(m_device->breadcrumbs().begin(
-      m_cmd, m_device->aftermath().checkpoint(m_cmd, name)));
+  const u64 group = m_device->pass_label(name);
+  m_device->aftermath().checkpoint(m_cmd, group);
+  m_breadcrumbs.push_back(m_device->breadcrumbs().begin(m_cmd, group));
   if (!m_device->debug_utils_enabled())
     return;
 

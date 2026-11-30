@@ -1,6 +1,7 @@
 #include "framework/nxtest.h"
 
 #include "core/foundation/serialization/json.h"
+#include "core/foundation/strings/format.h"
 #include "nx/gfx/crash.h"
 
 #if defined(NX_RHI_VULKAN)
@@ -70,6 +71,27 @@ TEST_CASE(
     CHECK(read[0].state == State::Done);
     CHECK(read[1].state == State::NotStarted);
   }
+}
+
+TEST_CASE("gpu crash: pass labels number each name once, within a "
+          "breadcrumb's bits") {
+  namespace g = gfx::detail;
+  g::VulkanPassLabels labels;
+  const u64 shadows = labels.id("shadows");
+  const u64 raster = labels.id("scene3d raster");
+  CHECK(shadows == 1u);
+  CHECK(raster == 2u);
+  CHECK(labels.id("shadows") == shadows);
+  CHECK(labels.name(raster) == "scene3d raster");
+  CHECK(labels.name(0) == "group 0");
+  CHECK(labels.name(99) == "group 99");
+
+  for (u64 n = 3; n <= g::VulkanPassLabels::MOST; ++n)
+    REQUIRE(labels.id(nx::format("pass {}", n)) == n);
+  CHECK(labels.id("one too many") == 0u);
+  CHECK(labels.id("shadows") == shadows);
+  CHECK(labels.name(g::VulkanPassLabels::MOST) ==
+        nx::format("pass {}", g::VulkanPassLabels::MOST));
 }
 
 TEST_CASE("gpu crash: structured report preserves object identities") {

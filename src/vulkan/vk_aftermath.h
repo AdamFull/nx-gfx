@@ -10,6 +10,8 @@
 
 namespace nx::gfx::detail {
 
+class VulkanPassLabels;
+
 /// NVIDIA Nsight Aftermath, where the build found its SDK and its library
 /// loads, as NVIDIA's own integration does it: it keeps every shader's
 /// SPIR-V and the driver's debug information for the shaders in a crash, so
@@ -38,13 +40,15 @@ public:
 
   /// Keeps shader @p code (SPIR-V) as @p name, for dumps to decode against.
   void shader(const void *code, usize size, nx::string_view name) noexcept;
-  /// Marks @p cmd's place as @p label, where checkpoints are enabled, and
-  /// returns the label's number, for checkpoint_label(), or 0.
-  u64 checkpoint(VkCommandBuffer cmd, nx::string_view label) noexcept;
-  void enable_checkpoints(bool enabled) noexcept { m_checkpoints = enabled; }
-  /// The label checkpoint() gave @p marker.
-  [[nodiscard]] nx::string checkpoint_label(const u64 id) const {
-    return label_of(id);
+  /// Marks @p cmd's place as @p label, a number from the labels given to
+  /// enable_checkpoints, where checkpoints are enabled.
+  void checkpoint(VkCommandBuffer cmd, u64 label) noexcept;
+  [[nodiscard]] bool checkpoints() const noexcept { return m_checkpoints; }
+  /// @p labels names the checkpoints, and outlives this.
+  void enable_checkpoints(bool enabled,
+                          const VulkanPassLabels &labels) noexcept {
+    m_checkpoints = enabled;
+    m_labels = &labels;
   }
 
   /// Waits, a bounded time, for the driver's dump of a lost device, and adds
@@ -78,9 +82,6 @@ private:
   void decode(gfx::gpu_crash_report &report, const nx::blob<u8> &dump);
   [[nodiscard]] nx::string label_of(u64 id) const;
 
-  /// Labels a checkpoint names, kept for the life of the process; past
-  /// this many, new ones share one.
-  static constexpr usize MOST_LABELS = 4096;
   /// Shaders it keeps.
   static constexpr usize MOST_SHADERS = 16384;
 
@@ -91,8 +92,7 @@ private:
   nx::string m_application;
   mutable nx::mutex m_lock;
   nx::blob<u8> m_dump;
-  nx::string_map<u64> m_label_ids;
-  nx::vector<nx::string> m_labels;
+  const VulkanPassLabels *m_labels = nullptr;
   /// By Aftermath's binary hash, and that hash by the shader's debug name.
   nx::hash_map<u64, Shader> m_shaders;
   nx::string_map<u64> m_debug_names;

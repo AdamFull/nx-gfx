@@ -1,5 +1,7 @@
 #include "src/vulkan/vk_aftermath.h"
 
+#include "src/vulkan/vk_breadcrumbs.h"
+
 #include "core/foundation/diagnostics/log.h"
 #include "core/foundation/serialization/json.h"
 #include "core/foundation/strings/format.h"
@@ -220,35 +222,14 @@ void VulkanAftermath::shader(const void *const code, const usize size,
   }
 }
 
-u64 VulkanAftermath::checkpoint(const VkCommandBuffer cmd,
-                                const nx::string_view label) noexcept {
+void VulkanAftermath::checkpoint(const VkCommandBuffer cmd,
+                                 const u64 label) noexcept {
   if (!m_checkpoints || vkCmdSetCheckpointNV == nullptr)
-    return 0;
-  u64 id = 0;
-  try {
-    const nx::scoped_lock<nx::mutex> held(m_lock);
-    if (const auto found = m_label_ids.find(label);
-        found != m_label_ids.end()) {
-      id = found->second;
-    } else if (m_labels.size() < MOST_LABELS) {
-      m_labels.emplace_back(label);
-      id = m_labels.size();
-      m_label_ids.emplace(nx::string(label), id);
-    }
-  } catch (...) {
-  }
+    return;
   // The marker is the label's number, not a pointer: the dump keeps only it,
   // and on_resolve_marker names it.
   vkCmdSetCheckpointNV(
-      cmd, reinterpret_cast<const void *>(static_cast<uintptr_t>(id)));
-  return id;
-}
-
-nx::string VulkanAftermath::label_of(const u64 id) const {
-  const nx::scoped_lock<nx::mutex> held(m_lock);
-  if (id == 0 || id > m_labels.size())
-    return nx::format("checkpoint {}", id);
-  return m_labels[id - 1];
+      cmd, reinterpret_cast<const void *>(static_cast<uintptr_t>(label)));
 }
 
 void VulkanAftermath::on_dump(const void *const dump, const u32 size,
@@ -466,16 +447,14 @@ VkDeviceDiagnosticsConfigFlagsNV VulkanAftermath::diagnostics_flags() noexcept {
 
 void VulkanAftermath::shader(const void *, usize, nx::string_view) noexcept {}
 
-u64 VulkanAftermath::checkpoint(VkCommandBuffer, nx::string_view) noexcept {
-  return 0;
-}
+void VulkanAftermath::checkpoint(VkCommandBuffer, u64) noexcept {}
 
 void VulkanAftermath::collect(gfx::gpu_crash_report &) noexcept {}
 
-nx::string VulkanAftermath::label_of(const u64 id) const {
-  return nx::format("checkpoint {}", id);
-}
-
 #endif
+
+nx::string VulkanAftermath::label_of(const u64 id) const {
+  return m_labels != nullptr ? m_labels->name(id) : nx::format("group {}", id);
+}
 
 } // namespace nx::gfx::detail

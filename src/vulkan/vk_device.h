@@ -762,6 +762,13 @@ public:
   [[nodiscard]] VulkanBreadcrumbs &breadcrumbs() noexcept {
     return m_breadcrumbs;
   }
+  /// The number breadcrumbs and checkpoints mark debug group @p name with;
+  /// 0 where neither marks.
+  [[nodiscard]] u64 pass_label(const nx::string_view name) noexcept {
+    return m_breadcrumbs.active() || m_gpu_crash.aftermath().checkpoints()
+               ? m_gpu_crash.labels().id(name)
+               : 0;
+  }
   [[nodiscard]] VulkanGpuMarkers &gpu_markers() noexcept {
     return m_gpu_markers;
   }

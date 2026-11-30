@@ -560,15 +560,17 @@ every command buffer through its completion handler, and Detailed mode adds
 encoder labels, states and debug signposts. A device publishes at most one
 report.
 
-On Vulkan, Detailed mode also starts NVIDIA Nsight Aftermath where the build
-found its SDK (`NX_GFX_AFTERMATH_SDK`, found under an installed Nsight
-Graphics by default) and its library loads; elsewhere it costs nothing. It
-starts before the device, which then enables `VK_NV_device_diagnostics_config`
-checkpoints, one per debug group. Where `VK_AMD_buffer_marker` exists, the GPU
-also writes when each group starts and ends, to memory a lost device leaves
-readable, so the report lists the last groups and which were running. Every
-module's SPIR-V is kept and shader debug information collected, so on device
-loss the report adds the decoded `gpu-aftermath.json` (faulting warps resolved
+On Vulkan, where `VK_AMD_buffer_marker` exists (AMD's and NVIDIA's drivers
+have it), Detailed mode has the GPU write when each debug group starts and
+ends, to memory a lost device leaves readable, so the report lists the last
+groups and which were running.
+
+Detailed mode also starts NVIDIA Nsight Aftermath where the build found its
+SDK (`NX_GFX_AFTERMATH_SDK`, found under an installed Nsight Graphics by
+default) and its library loads; elsewhere it costs nothing. It starts before
+the device, which then enables `VK_NV_device_diagnostics_config` checkpoints,
+one per debug group. Every module's SPIR-V is kept and shader debug
+information collected, so on device loss the report adds the decoded `gpu-aftermath.json` (faulting warps resolved
 to a shader, instruction and, with source debug information, file and line),
 the raw `gpu-aftermath.nv-gpudmp` and the `.nvdbg` files Nsight Graphics opens
 it with. The wait for the dump is bounded.

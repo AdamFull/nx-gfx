@@ -1,6 +1,8 @@
 #pragma once
 
+#include "core/foundation/containers/string_map.h"
 #include "core/foundation/core/foundation.h"
+#include "core/foundation/threading/sync.h"
 #include "src/vulkan/vk_common.h"
 #include "src/vulkan/vk_mem_alloc_include.h"
 
@@ -8,6 +10,25 @@
 #include <span>
 
 namespace nx::gfx::detail {
+
+/// Debug-group names by number, for the markers that keep only a number:
+/// breadcrumbs and Aftermath's checkpoints. Kept for the device's life.
+class VulkanPassLabels {
+public:
+  /// Names numbered; past these, a new name gets 0. A breadcrumb holds 12
+  /// bits of it.
+  static constexpr u64 MOST = 4095;
+
+  /// @p name's number, from 1, or 0 past MOST.
+  [[nodiscard]] u64 id(nx::string_view name) noexcept;
+  /// The name id() numbered @p id.
+  [[nodiscard]] nx::string name(u64 id) const;
+
+private:
+  mutable nx::mutex m_lock;
+  nx::string_map<u64> m_ids;
+  nx::vector<nx::string> m_names;
+};
 
 /// How far the GPU got, in host memory it writes as it goes, which outlives a
 /// lost device: each debug group begun writes a word when the queue reaches it
@@ -27,6 +48,9 @@ public:
   /// False where it could not get its memory; marks then do nothing.
   [[nodiscard]] bool init(VmaAllocator allocator);
   void shutdown() noexcept;
+  [[nodiscard]] bool active() const noexcept {
+    return m_buffer != VK_NULL_HANDLE;
+  }
 
   /// Marks a debug group named @p label beginning on @p cmd, and returns what
   /// end() takes for it.

@@ -1151,9 +1151,9 @@ bool VulkanDevice::create_logical_device(
           VK_NV_DEVICE_DIAGNOSTICS_CONFIG_EXTENSION_NAME);
       device_extensions.push_back(
           VK_NV_DEVICE_DIAGNOSTIC_CHECKPOINTS_EXTENSION_NAME);
-      if (m_routes.buffer_marker)
-        device_extensions.push_back(VK_AMD_BUFFER_MARKER_EXTENSION_NAME);
     }
+    if (m_gpu_crash.detailed() && m_routes.buffer_marker)
+      device_extensions.push_back(VK_AMD_BUFFER_MARKER_EXTENSION_NAME);
     if (m_gpu_crash.detailed() && m_debug_utils &&
         m_routes.address_binding_report) {
       address_binding.reportAddressBinding = VK_TRUE;
@@ -1312,7 +1312,8 @@ bool VulkanDevice::create_logical_device(
   if (address_tracking)
     address_tracking = rebuild_debug_messenger(true);
   m_gpu_crash.aftermath().enable_checkpoints(m_gpu_crash.aftermath().active() &&
-                                             m_routes.diagnostics_config);
+                                                 m_routes.diagnostics_config,
+                                             m_gpu_crash.labels());
   m_gpu_crash.attach(m_device, m_device_name, m_routes.device_fault,
                      m_gpu_crash.detailed() &&
                          m_routes.device_fault_vendor_binary,
@@ -1592,8 +1593,8 @@ bool VulkanDevice::init(const gfx::device_desc &desc) {
     else if (m_routes.calibrated_timestamps == VulkanCalibrationRoute::Ext)
       calibrated = vkGetCalibratedTimestampsEXT;
 #endif
-    if (m_routes.buffer_marker && m_gpu_crash.aftermath().active() &&
-        m_routes.diagnostics_config)
+    if (m_gpu_crash.enabled() && m_gpu_crash.detailed() &&
+        m_routes.buffer_marker)
       (void)m_breadcrumbs.init(m_allocator);
     m_gpu_markers.init(m_device, nx::cast<u32>(m_frames.size()),
                        m_caps.timestamp_period_ns,
@@ -2170,8 +2171,7 @@ void VulkanDevice::describe_loss(gfx::gpu_crash_report &out) {
   // Groups nest, so the newest running is the innermost: where the GPU stuck.
   nx::string running;
   for (const VulkanBreadcrumbs::Entry &entry : m_breadcrumbs.recent(48)) {
-    const nx::string label =
-        m_gpu_crash.aftermath().checkpoint_label(entry.label);
+    const nx::string label = m_gpu_crash.labels().name(entry.label);
     const bool is_running = entry.state == VulkanBreadcrumbs::State::Running;
     if (is_running)
       running.append(nx::format("{}{}", running.empty() ? "" : ", ", label));
@@ -2206,7 +2206,7 @@ void VulkanDevice::describe_loss(gfx::gpu_crash_report &out) {
       out.vendor_faults.push_back(
           {.description = nx::format(
                "queue {} checkpoint: {} at stage {:#x}", nx::cast<u32>(type),
-               m_gpu_crash.aftermath().checkpoint_label(static_cast<u64>(
+               m_gpu_crash.labels().name(static_cast<u64>(
                    reinterpret_cast<uintptr_t>(data[i].pCheckpointMarker))),
                static_cast<u32>(data[i].stage)),
            .code = static_cast<u64>(data[i].stage)});
