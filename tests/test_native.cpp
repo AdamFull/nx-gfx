@@ -42,7 +42,7 @@ struct Rgba {
 };
 
 constexpr const char *INSTANCE_EXTENSION = "VK_KHR_get_surface_capabilities2";
-constexpr const char *DEVICE_EXTENSION = "VK_EXT_memory_budget";
+constexpr const char *DEVICE_EXTENSION = "VK_EXT_pci_bus_info";
 constexpr const char *MISSING = "VK_NX_not_an_extension";
 
 /// Asks for one extension a loader or device commonly has and one none has,
@@ -149,6 +149,13 @@ struct TestDevice {
 
 using nx::gfx::test::ValidationErrors;
 
+/// Whether a device no client asked anything of enables @p name on its own,
+/// which would hide whether a client's ask was honoured.
+[[nodiscard]] bool enabled_unasked(const char *const name) {
+  const TestDevice plain;
+  return plain.ready && gfx::native_extension(plain.device, name);
+}
+
 struct Push {
   u64 out = 0;
   u32 texture = 0;
@@ -158,6 +165,7 @@ struct Push {
 
 TEST_CASE("rhi native: a client's extensions are enabled where the device has "
           "them, and the rest left out") {
+  REQUIRE_FALSE(enabled_unasked(DEVICE_EXTENSION));
   Asker asker;
   TestDevice fixture(&asker);
   if (!fixture.ready)
@@ -175,6 +183,7 @@ TEST_CASE("rhi native: a client's extensions are enabled where the device has "
 
 TEST_CASE("rhi native: a device its client asks the impossible of is made "
           "without what the client asked for") {
+  REQUIRE_FALSE(enabled_unasked(DEVICE_EXTENSION));
   Asker asker;
   asker.impossible = true;
   TestDevice fixture(&asker);
