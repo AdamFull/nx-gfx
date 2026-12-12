@@ -291,20 +291,18 @@ bool VulkanDevice::save_pipeline_cache() noexcept {
   if (m_pipeline_cache_path.empty())
     return false;
 
-  // Compiles do not take the lock and keep adding to the cache, so it may grow
-  // between the size query and the copy. Such a copy answers VK_INCOMPLETE
-  // with as much as the driver chose to write, which may be far less than
-  // the file already holds, so it is asked again rather than written.
-  constexpr u32 COPIES = 4;
-  for (u32 copy = 0; copy < COPIES; ++copy) {
-    usize size = 0;
-    VkResult asked;
-    {
-      const nx::scoped_lock<nx::rw_lock> alone(m_pipeline_cache_use);
-      asked =
-          vkGetPipelineCacheData(m_device, m_pipeline_cache, &size, nullptr);
-    }
-    if (NX_VK_DEVICE_CHECK(*this, asked) != VK_SUCCESS || size == 0)
+  usize size = 0;
+  pipeline_cache_bytes data;
+  {
+    // Compiles wait from the size query through the copy. One that adds to
+    // the cache between them makes NVIDIA's driver write past the size asked
+    // for, where the spec cuts the copy (VK_INCOMPLETE); Intel Arc's faults
+    // reading a cache while one compiles.
+    const nx::scoped_lock<nx::rw_lock> alone(m_pipeline_cache_use);
+    if (NX_VK_DEVICE_CHECK(
+            *this, vkGetPipelineCacheData(m_device, m_pipeline_cache, &size,
+                                          nullptr)) != VK_SUCCESS ||
+        size == 0)
       return false;
     // A cache only grows, so one the size of what the file holds has nothing
     // the file lacks; rewriting a large cache on every device's exit is slow.
@@ -316,38 +314,27 @@ bool VulkanDevice::save_pipeline_cache() noexcept {
       m_pipeline_cache_path.clear();
       return false;
     }
-    pipeline_cache_bytes data(size);
+    data = pipeline_cache_bytes(size);
     if (data.empty()) {
       nx::logw(nx::log::rhi, "pipeline cache: no memory to save {} bytes",
                size);
       return false;
     }
-    VkResult got;
-    {
-      const nx::scoped_lock<nx::rw_lock> alone(m_pipeline_cache_use);
-      got = vkGetPipelineCacheData(m_device, m_pipeline_cache, &size,
-                                   data.data());
-    }
-    if (got == VK_INCOMPLETE)
-      continue;
-    if (NX_VK_DEVICE_CHECK(*this, got) != VK_SUCCESS || size == 0)
+    if (NX_VK_DEVICE_CHECK(
+            *this, vkGetPipelineCacheData(m_device, m_pipeline_cache, &size,
+                                          data.data())) != VK_SUCCESS ||
+        size == 0)
       return false;
-
-    if (!nx::fs::file_write_atomic(m_pipeline_cache_path,
-                                   {data.data(), size})) {
-      nx::logw(nx::log::rhi, "pipeline cache: could not write {}",
-               m_pipeline_cache_path);
-      return false;
-    }
-    m_pipeline_cache_saved_size = size;
-    nx::logd(nx::log::rhi, "pipeline cache: saved {} bytes", size);
-    return true;
   }
-  nx::logd(nx::log::rhi,
-           "pipeline cache: grew during each of {} copies; the file stays as "
-           "it was until the next save",
-           COPIES);
-  return false;
+
+  if (!nx::fs::file_write_atomic(m_pipeline_cache_path, {data.data(), size})) {
+    nx::logw(nx::log::rhi, "pipeline cache: could not write {}",
+             m_pipeline_cache_path);
+    return false;
+  }
+  m_pipeline_cache_saved_size = size;
+  nx::logd(nx::log::rhi, "pipeline cache: saved {} bytes", size);
+  return true;
 }
 
 namespace {

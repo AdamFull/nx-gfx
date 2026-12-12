@@ -238,10 +238,11 @@ not part of a pipeline's identity.
 binary archive (Metal) lives between runs; `save_pipeline_cache` writes it,
 from any thread, as destroying the device does, through a temporary beside it
 and one rename. On Vulkan a cache the size last loaded or saved is not
-written again: a cache only grows. Compiles keep adding while a save runs; a
-copy the cache outgrew between its size query and the copy (`VK_INCOMPLETE`)
-holds only what the driver chose to write, so it is asked for again, up to
-four times, and never written: the file then stays as it was.
+written again: a cache only grows. Compiles wait from a save's size query
+through its copy, and only then: one that added between them would make
+NVIDIA's driver write past the size asked for, where the spec cuts the copy
+(`VK_INCOMPLETE`), and Intel Arc's driver faults reading a cache while a
+compile adds to it. The file is written after compiles go on.
 
 A cache never keeps a device from being made: an unreadable file, a Vulkan
 header that does not fit the device (size, version, vendor, device, cache
