@@ -47,7 +47,7 @@ template <typename Work> void run_and_read(gfx::device &device, Work &&work) {
 TEST_CASE("gpu markers: off, debug groups time nothing") {
   nx::gfx::test::OwnedDevice owned;
   if (!owned.init({.application_name = "nx gpu marker tests"}))
-    SKIP("no usable device");
+    SKIP_NO_DEVICE();
   gfx::device &device = owned;
   run_and_read(device, [](gfx::command_list &list) {
     gfx::push_debug_group(list, "quiet");
@@ -63,7 +63,7 @@ TEST_CASE("gpu markers: detailed crash reports mark debug groups as the GPU "
   nx::gfx::test::OwnedDevice owned;
   if (!owned.init({.application_name = "nx gpu marker tests",
                    .gpu_crash_mode = gfx::gpu_crash_mode::Detailed}))
-    SKIP("no usable device");
+    SKIP_NO_DEVICE();
   gfx::device &device = owned;
   run_and_read(device, [](gfx::command_list &list) {
     gfx::push_debug_group(list, "outer");
@@ -77,7 +77,7 @@ TEST_CASE("gpu markers: detailed crash reports mark debug groups as the GPU "
 TEST_CASE("gpu markers: groups come back named, nested, in order and timed") {
   nx::gfx::test::OwnedDevice owned;
   if (!owned.init({.application_name = "nx gpu marker tests"}))
-    SKIP("no usable device");
+    SKIP_NO_DEVICE();
   gfx::device &device = owned;
   if (!has_timestamps(device))
     SKIP("no timestamps");
@@ -126,7 +126,7 @@ TEST_CASE("gpu markers: groups come back named, nested, in order and timed") {
 TEST_CASE("gpu markers: a read takes what fits and leaves the rest") {
   nx::gfx::test::OwnedDevice owned;
   if (!owned.init({.application_name = "nx gpu marker tests"}))
-    SKIP("no usable device");
+    SKIP_NO_DEVICE();
   gfx::device &device = owned;
   if (!has_timestamps(device))
     SKIP("no timestamps");
@@ -147,7 +147,7 @@ TEST_CASE("gpu markers: a read takes what fits and leaves the rest") {
 TEST_CASE("gpu markers: a frame past its room counts what it could not time") {
   nx::gfx::test::OwnedDevice owned;
   if (!owned.init({.application_name = "nx gpu marker tests"}))
-    SKIP("no usable device");
+    SKIP_NO_DEVICE();
   gfx::device &device = owned;
   if (!has_timestamps(device))
     SKIP("no timestamps");
@@ -168,7 +168,7 @@ TEST_CASE("gpu markers: a frame past its room counts what it could not time") {
 TEST_CASE("gpu markers: groups nested too deep are counted, and still pair") {
   nx::gfx::test::OwnedDevice owned;
   if (!owned.init({.application_name = "nx gpu marker tests"}))
-    SKIP("no usable device");
+    SKIP_NO_DEVICE();
   gfx::device &device = owned;
   if (!has_timestamps(device))
     SKIP("no timestamps");
@@ -198,7 +198,7 @@ TEST_CASE("gpu markers: groups nested too deep are counted, and still pair") {
 TEST_CASE("gpu markers: a group left open is closed with its frame") {
   nx::gfx::test::OwnedDevice owned;
   if (!owned.init({.application_name = "nx gpu marker tests"}))
-    SKIP("no usable device");
+    SKIP_NO_DEVICE();
   gfx::device &device = owned;
   if (!has_timestamps(device))
     SKIP("no timestamps");
@@ -216,7 +216,7 @@ TEST_CASE("gpu markers: a group left open is closed with its frame") {
 TEST_CASE("gpu markers: a long name is cut, not overrun") {
   nx::gfx::test::OwnedDevice owned;
   if (!owned.init({.application_name = "nx gpu marker tests"}))
-    SKIP("no usable device");
+    SKIP_NO_DEVICE();
   gfx::device &device = owned;
   if (!has_timestamps(device))
     SKIP("no timestamps");
@@ -236,7 +236,7 @@ TEST_CASE("gpu markers: a long name is cut, not overrun") {
 TEST_CASE("gpu markers: nobody reading drops the oldest and counts them") {
   nx::gfx::test::OwnedDevice owned;
   if (!owned.init({.application_name = "nx gpu marker tests"}))
-    SKIP("no usable device");
+    SKIP_NO_DEVICE();
   gfx::device &device = owned;
   if (!has_timestamps(device))
     SKIP("no timestamps");
@@ -255,7 +255,7 @@ TEST_CASE("gpu markers: nobody reading drops the oldest and counts them") {
 TEST_CASE("gpu markers: turned off, then on, it picks up again") {
   nx::gfx::test::OwnedDevice owned;
   if (!owned.init({.application_name = "nx gpu marker tests"}))
-    SKIP("no usable device");
+    SKIP_NO_DEVICE();
   gfx::device &device = owned;
   if (!has_timestamps(device))
     SKIP("no timestamps");
@@ -355,7 +355,7 @@ struct DirectMarkers {
 TEST_CASE("gpu markers: uncalibrated, a frame is placed by its submit") {
   nx::gfx::test::OwnedDevice owned;
   if (!owned.init({.application_name = "nx gpu marker tests"}))
-    SKIP("no usable device");
+    SKIP_NO_DEVICE();
   gfx::device &device = owned;
   if (!has_timestamps(device))
     SKIP("no timestamps");
@@ -384,7 +384,7 @@ TEST_CASE(
     "later") {
   nx::gfx::test::OwnedDevice owned;
   if (!owned.init({.application_name = "nx gpu marker tests"}))
-    SKIP("no usable device");
+    SKIP_NO_DEVICE();
   gfx::device &device = owned;
   if (!has_timestamps(device))
     SKIP("no timestamps");
@@ -415,7 +415,7 @@ TEST_CASE(
 TEST_CASE("gpu markers: where a pass cannot be timed its groups still pair") {
   nx::gfx::test::OwnedDevice owned;
   if (!owned.init({.application_name = "nx gpu marker tests"}))
-    SKIP("no usable device");
+    SKIP_NO_DEVICE();
   gfx::device &device = owned;
   if (!has_timestamps(device))
     SKIP("no timestamps");
@@ -445,7 +445,7 @@ TEST_CASE(
     "gpu markers: split lists are timed, in the order they are submitted") {
   nx::gfx::test::OwnedDevice owned;
   if (!owned.init({.application_name = "nx gpu marker tests"}))
-    SKIP("no usable device");
+    SKIP_NO_DEVICE();
   gfx::device &device = owned;
   if (!has_timestamps(device))
     SKIP("no timestamps");
@@ -488,7 +488,7 @@ TEST_CASE(
 TEST_CASE("gpu markers: frames are told apart") {
   nx::gfx::test::OwnedDevice owned;
   if (!owned.init({.application_name = "nx gpu marker tests"}))
-    SKIP("no usable device");
+    SKIP_NO_DEVICE();
   gfx::device &device = owned;
   if (!has_timestamps(device))
     SKIP("no timestamps");
@@ -512,7 +512,7 @@ TEST_CASE(
     "gpu markers: a copy on the copy queue is timed on the host's clock") {
   nx::gfx::test::OwnedDevice owned;
   if (!owned.init({.application_name = "nx gpu marker tests"}))
-    SKIP("no usable device");
+    SKIP_NO_DEVICE();
   gfx::device &device = owned;
   if (!has_timestamps(device))
     SKIP("no timestamps");
@@ -558,7 +558,7 @@ TEST_CASE("gpu markers: copies come round again, and too many at once are "
           "counted") {
   nx::gfx::test::OwnedDevice owned;
   if (!owned.init({.application_name = "nx gpu marker tests"}))
-    SKIP("no usable device");
+    SKIP_NO_DEVICE();
   gfx::device &device = owned;
   if (!has_timestamps(device))
     SKIP("no timestamps");
@@ -609,7 +609,7 @@ TEST_CASE("gpu markers: copies come round again, and too many at once are "
 TEST_CASE("gpu markers: shutting down with markers on and unread is fine") {
   nx::gfx::test::OwnedDevice owned;
   if (!owned.init({.application_name = "nx gpu marker tests"}))
-    SKIP("no usable device");
+    SKIP_NO_DEVICE();
   gfx::device &device = owned;
   if (!has_timestamps(device))
     SKIP("no timestamps");

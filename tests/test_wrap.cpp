@@ -94,7 +94,7 @@ TEST_CASE("gfx wrap: the device's queue families are distinct and include "
           "the graphics family") {
   nx::gfx::test::OwnedDevice device;
   if (!device.init({.application_name = "nx wrap tests"}))
-    SKIP("no usable device");
+    SKIP_NO_DEVICE();
   const std::span<const u32> families = gfx::vk::queue_families(device);
   REQUIRE(!families.empty());
   CHECK(std::find(families.begin(), families.end(),
@@ -108,7 +108,7 @@ TEST_CASE("gfx wrap: an adopted image is drawn, read back, and handed back "
           "once its retirement is over") {
   nx::gfx::test::OwnedDevice device;
   if (!device.init({.application_name = "nx wrap tests"}))
-    SKIP("no usable device");
+    SKIP_NO_DEVICE();
   Foreign foreign;
   REQUIRE(make_foreign(device, foreign));
 
@@ -164,7 +164,7 @@ TEST_CASE("gfx wrap: an adopted image is drawn, read back, and handed back "
 TEST_CASE("gfx wrap: a device torn down with an adopted image hands it back") {
   nx::gfx::test::OwnedDevice device;
   if (!device.init({.application_name = "nx wrap tests"}))
-    SKIP("no usable device");
+    SKIP_NO_DEVICE();
   Foreign foreign;
   REQUIRE(make_foreign(device, foreign));
   REQUIRE(gfx::vk::wrap(device, wrapped(foreign)).valid());
@@ -175,7 +175,7 @@ TEST_CASE("gfx wrap: a device torn down with an adopted image hands it back") {
 TEST_CASE("gfx wrap: what cannot be adopted is refused and never handed back") {
   nx::gfx::test::OwnedDevice device;
   if (!device.init({.application_name = "nx wrap tests"}))
-    SKIP("no usable device");
+    SKIP_NO_DEVICE();
   Foreign foreign;
   REQUIRE(make_foreign(device, foreign));
 

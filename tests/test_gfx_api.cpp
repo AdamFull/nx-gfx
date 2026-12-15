@@ -1,4 +1,5 @@
 #include "framework/nxtest.h"
+#include "owned_device.h"
 
 #include "nx/gfx/bindless.h"
 #include "nx/gfx/commands.h"
@@ -65,7 +66,7 @@ gfx::buffer_handle source_buffer(gfx::device &dev,
 TEST_CASE("gfx: a device made through the free functions reports its caps") {
   Device fixture;
   if (fixture.dev == nullptr)
-    SKIP("no usable device");
+    SKIP_NO_DEVICE();
   gfx::device &dev = *fixture.dev;
 
   CHECK(!gfx::caps(dev).device_name.empty());
@@ -78,7 +79,7 @@ TEST_CASE("gfx: a device made without mesh shaders has none, where the GPU "
   auto made = gfx::create_device(
       {.application_name = "nx gfx tests", .mesh_shaders = false});
   if (!made)
-    SKIP("no usable device");
+    SKIP_NO_DEVICE();
   CHECK_FALSE(gfx::caps(*made.value()).mesh_shaders);
   CHECK(gfx::device_status(*made.value()) == gfx::gpu_device_status::Ready);
   gfx::destroy_device(made.value());
@@ -104,7 +105,7 @@ TEST_CASE("gfx: a device whose driver cannot load is refused, and says why") {
 TEST_CASE("gfx: a sampler past the bindless array is refused") {
   Device fixture;
   if (fixture.dev == nullptr)
-    SKIP("no usable device");
+    SKIP_NO_DEVICE();
   gfx::device &dev = *fixture.dev;
 
   std::vector<gfx::sampler_handle> made;
@@ -128,7 +129,7 @@ TEST_CASE("gfx: a sampler past the bindless array is refused") {
 TEST_CASE("gfx: buffer bytes go up and come back") {
   Device fixture;
   if (fixture.dev == nullptr)
-    SKIP("no usable device");
+    SKIP_NO_DEVICE();
   gfx::device &dev = *fixture.dev;
 
   const std::vector<u8> bytes = pattern(4096, 7);
@@ -149,7 +150,7 @@ TEST_CASE("gfx: buffer bytes go up and come back") {
 TEST_CASE("gfx: a device shut down with a heap still made frees it") {
   Device fixture;
   if (fixture.dev == nullptr)
-    SKIP("no usable device");
+    SKIP_NO_DEVICE();
   const gfx::heap_handle heap =
       gfx::create_heap(*fixture.dev, {.name = "left", .size = 1 << 20});
   CHECK(heap.valid());
@@ -159,7 +160,7 @@ TEST_CASE("gfx: a query pool destroyed under a hold stays until the held work "
           "is released") {
   Device fixture;
   if (fixture.dev == nullptr)
-    SKIP("no usable device");
+    SKIP_NO_DEVICE();
   gfx::device &dev = *fixture.dev;
   if (!gfx::caps(dev).timestamps)
     SKIP("no timestamps");
@@ -187,7 +188,7 @@ TEST_CASE("gfx: a query pool destroyed under a hold stays until the held work "
 TEST_CASE("gfx: uploads that overrun the staging ring wait for it and land") {
   Device fixture;
   if (fixture.dev == nullptr)
-    SKIP("no usable device");
+    SKIP_NO_DEVICE();
   gfx::device &dev = *fixture.dev;
 
   // Under half the ring each, so they stay on it, and four of them in one go
@@ -225,7 +226,7 @@ TEST_CASE("gfx: uploads that overrun the staging ring wait for it and land") {
 TEST_CASE("gfx: a headless frame's list copies one buffer into another") {
   Device fixture;
   if (fixture.dev == nullptr)
-    SKIP("no usable device");
+    SKIP_NO_DEVICE();
   gfx::device &dev = *fixture.dev;
 
   const std::vector<u8> bytes = pattern(1024, 3);
@@ -254,7 +255,7 @@ TEST_CASE("gfx: a barrier naming every mip advances the texture's state, one "
           "over part of it that skips tracking does not") {
   Device fixture;
   if (fixture.dev == nullptr)
-    SKIP("no usable device");
+    SKIP_NO_DEVICE();
   gfx::device &dev = *fixture.dev;
 
   const gfx::texture_handle texture = gfx::create_texture(
@@ -301,7 +302,7 @@ TEST_CASE("gfx: a barrier naming every mip advances the texture's state, one "
 TEST_CASE("gfx: each list of a split is its own, and a frame splits twice") {
   Device fixture;
   if (fixture.dev == nullptr)
-    SKIP("no usable device");
+    SKIP_NO_DEVICE();
   gfx::device &dev = *fixture.dev;
   if (!gfx::caps(dev).parallel_recording)
     SKIP("the device records on one thread");

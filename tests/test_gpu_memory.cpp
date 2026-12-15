@@ -42,7 +42,7 @@ TEST_CASE("gpu memory: heaps have a budget and buffers and textures are "
           "counted while they live") {
   nx::gfx::test::OwnedDevice owned;
   if (!owned.init({.application_name = "nx gpu memory tests"}))
-    SKIP("no usable device");
+    SKIP_NO_DEVICE();
   gfx::device &device = owned;
 
   const gfx::gpu_memory_stats before = gfx::memory_stats(device);
@@ -86,7 +86,7 @@ TEST_CASE("gpu memory: heaps have a budget and buffers and textures are "
 TEST_CASE("gpu memory: a resource's creation and destruction pair up") {
   nx::gfx::test::OwnedDevice owned;
   if (!owned.init({.application_name = "nx gpu memory tests"}))
-    SKIP("no usable device");
+    SKIP_NO_DEVICE();
   gfx::device &device = owned;
 
   // Off to begin with.
@@ -135,7 +135,7 @@ TEST_CASE("gpu memory: textures and memory heaps have events too, placed "
           "textures with no bytes of their own") {
   nx::gfx::test::OwnedDevice owned;
   if (!owned.init({.application_name = "nx gpu memory tests"}))
-    SKIP("no usable device");
+    SKIP_NO_DEVICE();
   gfx::device &device = owned;
   gfx::set_resource_events(device, true);
 
@@ -165,7 +165,7 @@ TEST_CASE("gpu memory: too many events unread are counted, and reads take "
           "what fits") {
   nx::gfx::test::OwnedDevice owned;
   if (!owned.init({.application_name = "nx gpu memory tests"}))
-    SKIP("no usable device");
+    SKIP_NO_DEVICE();
   gfx::device &device = owned;
   gfx::set_resource_events(device, true);
   CHECK(gfx::resource_events_dropped(device) == 0);
@@ -191,7 +191,7 @@ TEST_CASE("gpu memory: too many events unread are counted, and reads take "
 TEST_CASE("gpu memory: a long name is cut, and a name may be empty") {
   nx::gfx::test::OwnedDevice owned;
   if (!owned.init({.application_name = "nx gpu memory tests"}))
-    SKIP("no usable device");
+    SKIP_NO_DEVICE();
   gfx::device &device = owned;
   gfx::set_resource_events(device, true);
   char long_name[200];
@@ -214,7 +214,7 @@ TEST_CASE("gpu memory: a long name is cut, and a name may be empty") {
 TEST_CASE("gpu memory: uploads add up") {
   nx::gfx::test::OwnedDevice owned;
   if (!owned.init({.application_name = "nx gpu memory tests"}))
-    SKIP("no usable device");
+    SKIP_NO_DEVICE();
   gfx::device &device = owned;
   const gfx::buffer_handle buffer =
       gfx::create_buffer(device, {.name = "uploaded",

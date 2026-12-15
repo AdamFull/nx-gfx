@@ -48,7 +48,7 @@ TEST_CASE("gfx frame wait: a frame does not finish before the client's "
           "timeline reaches the value named") {
   nx::gfx::test::OwnedDevice device;
   if (!device.init({.application_name = "nx frame wait tests"}))
-    SKIP("no usable device");
+    SKIP_NO_DEVICE();
   const VkSemaphore timeline = gfx::vk::acquire_frame_wait(device);
   REQUIRE(timeline != VK_NULL_HANDLE);
 
@@ -82,7 +82,7 @@ TEST_CASE("gfx frame wait: once released, frames no longer wait, and the "
           "device destroys the semaphore after them") {
   nx::gfx::test::OwnedDevice device;
   if (!device.init({.application_name = "nx frame wait tests"}))
-    SKIP("no usable device");
+    SKIP_NO_DEVICE();
   const VkSemaphore timeline = gfx::vk::acquire_frame_wait(device);
   REQUIRE(timeline != VK_NULL_HANDLE);
   signal(device, timeline, 1);
@@ -110,7 +110,7 @@ TEST_CASE("gfx frame wait: a device torn down with frame waits still held "
           "frees them") {
   nx::gfx::test::OwnedDevice device;
   if (!device.init({.application_name = "nx frame wait tests"}))
-    SKIP("no usable device");
+    SKIP_NO_DEVICE();
   const VkSemaphore timeline = gfx::vk::acquire_frame_wait(device);
   REQUIRE(timeline != VK_NULL_HANDLE);
   signal(device, timeline, 3);

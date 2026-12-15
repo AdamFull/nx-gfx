@@ -169,7 +169,7 @@ TEST_CASE("rhi native: a client's extensions are enabled where the device has "
   Asker asker;
   TestDevice fixture(&asker);
   if (!fixture.ready)
-    SKIP("no usable RHI device");
+    SKIP_NO_DEVICE();
   const gfx::device &device = fixture.device;
   CHECK(asker.asked_instance);
   CHECK(asker.saw_adapter);
@@ -198,7 +198,7 @@ TEST_CASE("rhi native: commands recorded into the device's own command "
           "buffer land, and its own work after them still finds its textures") {
   TestDevice fixture;
   if (!fixture.ready)
-    SKIP("no usable RHI device");
+    SKIP_NO_DEVICE();
   gfx::device &device = fixture.device;
   const nx::string base = nx::string(NX_GFX_TEST_SHADER_DIR) + "/native_read";
   auto code = nx::fs::file_read(nx::fs::path_view(base + ".spv"));

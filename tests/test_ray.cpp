@@ -291,7 +291,7 @@ TEST_CASE("gfx ray: a top level over an instanced bottom level is traced "
           "through its address") {
   RayFixture fixture;
   if (!fixture.ready)
-    SKIP("no usable device");
+    SKIP_NO_DEVICE();
   gfx::device &device = fixture.device;
   if (!gfx::caps(device).ray_queries)
     SKIP("the device reports no ray queries");
@@ -326,7 +326,7 @@ TEST_CASE("gfx ray: a triangle not made opaque counts only where the shade "
           "accepts it") {
   RayFixture fixture;
   if (!fixture.ready)
-    SKIP("no usable device");
+    SKIP_NO_DEVICE();
   gfx::device &device = fixture.device;
   if (!gfx::caps(device).ray_queries)
     SKIP("the device reports no ray queries");
@@ -368,7 +368,7 @@ TEST_CASE("gfx ray: a triangle not made opaque counts only where the shade "
 TEST_CASE("gfx ray: an update in place moves what the ray hits") {
   RayFixture fixture;
   if (!fixture.ready)
-    SKIP("no usable device");
+    SKIP_NO_DEVICE();
   gfx::device &device = fixture.device;
   if (!gfx::caps(device).ray_queries)
     SKIP("the device reports no ray queries");
@@ -416,7 +416,7 @@ TEST_CASE("gfx ray: an update in place moves what the ray hits") {
 TEST_CASE("gfx ray: a compacted copy is no larger and traces the same") {
   RayFixture fixture;
   if (!fixture.ready)
-    SKIP("no usable device");
+    SKIP_NO_DEVICE();
   gfx::device &device = fixture.device;
   if (!gfx::caps(device).ray_queries)
     SKIP("the device reports no ray queries");
@@ -492,7 +492,7 @@ TEST_CASE("gfx ray: a compacted copy is no larger and traces the same") {
 TEST_CASE("gfx ray: builds that cannot work are refused and record nothing") {
   RayFixture fixture;
   if (!fixture.ready)
-    SKIP("no usable device");
+    SKIP_NO_DEVICE();
   gfx::device &device = fixture.device;
   if (!gfx::caps(device).acceleration_structures)
     SKIP("the device has no acceleration structures");
@@ -562,7 +562,7 @@ TEST_CASE("gfx ray: a structure destroyed under a hold outlives an idle GPU "
           "until the held work is released") {
   RayFixture fixture;
   if (!fixture.ready)
-    SKIP("no usable device");
+    SKIP_NO_DEVICE();
   gfx::device &device = fixture.device;
   if (!gfx::caps(device).acceleration_structures)
     SKIP("the device has no acceleration structures");
@@ -604,7 +604,7 @@ TEST_CASE("gfx ray: with the ray-query route disabled the device has none of "
           "it") {
   RayFixture fixture(gfx::route::RayQueries);
   if (!fixture.ready)
-    SKIP("no usable device");
+    SKIP_NO_DEVICE();
   gfx::device &device = fixture.device;
   const gfx::device_caps &caps = gfx::caps(device);
   CHECK_FALSE(caps.acceleration_structures);
@@ -985,7 +985,7 @@ TEST_CASE("gfx ray: the software scene meets what the CPU reference and the "
           "hardware meet") {
   RayFixture fixture;
   if (!fixture.ready)
-    SKIP("no usable device");
+    SKIP_NO_DEVICE();
   gfx::device &device = fixture.device;
   const bool hardware = gfx::caps(device).ray_queries;
   {
@@ -1266,7 +1266,7 @@ TEST_CASE("gfx bvh: a top level built on the GPU meets what the one built "
           "on the CPU meets, for one instance, many, and many in one place") {
   RayFixture fixture;
   if (!fixture.ready)
-    SKIP("no usable device");
+    SKIP_NO_DEVICE();
   gfx::device &device = fixture.device;
   {
     ParityShader software_shader(device, "ray_scene_software");
@@ -1355,7 +1355,7 @@ TEST_CASE("gfx bvh: a top level built on the GPU holds an instance half the "
           "scene's size or more right under its root") {
   RayFixture fixture;
   if (!fixture.ready)
-    SKIP("no usable device");
+    SKIP_NO_DEVICE();
   gfx::device &device = fixture.device;
   {
     TopBuild top(device);
@@ -1568,7 +1568,7 @@ TEST_CASE("gfx bvh refit: a block refitted on the GPU after its vertices move "
           "holds and traces the moved triangles") {
   RayFixture fixture;
   if (!fixture.ready)
-    SKIP("no usable device");
+    SKIP_NO_DEVICE();
   gfx::device &device = fixture.device;
   {
     Refit refit(device);
@@ -1621,7 +1621,7 @@ TEST_CASE("gfx bvh refit: a block whose vertices did not move refits to the "
           "bytes it was built with") {
   RayFixture fixture;
   if (!fixture.ready)
-    SKIP("no usable device");
+    SKIP_NO_DEVICE();
   gfx::device &device = fixture.device;
   {
     Refit refit(device);
@@ -1649,7 +1649,7 @@ TEST_CASE("gfx bvh refit: a refit on the GPU leaves a block it cannot refit "
           "as it was: one without each node's bounds, and a top level") {
   RayFixture fixture;
   if (!fixture.ready)
-    SKIP("no usable device");
+    SKIP_NO_DEVICE();
   gfx::device &device = fixture.device;
   {
     Refit refit(device);
@@ -1695,7 +1695,7 @@ TEST_CASE("gfx ray: the software walk on the GPU meets nothing through a "
           "top level") {
   RayFixture fixture;
   if (!fixture.ready)
-    SKIP("no usable device");
+    SKIP_NO_DEVICE();
   gfx::device &device = fixture.device;
   {
     ParityShader software_shader(device, "ray_scene_software");
@@ -1775,7 +1775,7 @@ TEST_CASE("gfx ray: the software walk on the GPU is watertight: a ray through "
           "an edge two triangles share meets one of them") {
   RayFixture fixture;
   if (!fixture.ready)
-    SKIP("no usable device");
+    SKIP_NO_DEVICE();
   gfx::device &device = fixture.device;
   // Read by address alone, as a software scene is.
   const auto storage = [](gfx::device &d, const nx::string_view name,
