@@ -300,17 +300,16 @@ compile_graphics_pipeline(const MetalGraphicsPipelineJob &job) {
                      ? [[add_error localizedDescription] UTF8String]
                      : "unknown error");
     }
-    if (job.depth_test || job.depth_write) {
-      MTLDepthStencilDescriptor *depth =
-          [[MTLDepthStencilDescriptor alloc] init];
-      depth.label = to_ns_string(job.name.view());
-      depth.depthCompareFunction = job.depth_test
-                                       ? to_mtl_compare(job.depth_compare)
-                                       : MTLCompareFunctionAlways;
-      depth.depthWriteEnabled = job.depth_write ? YES : NO;
-      pipeline.depth_stencil =
-          [job.device newDepthStencilStateWithDescriptor:depth];
-    }
+    // Made even with depth off: an encoder keeps the last state set, so a
+    // pipeline that set none would test and write as the one before it.
+    MTLDepthStencilDescriptor *depth = [[MTLDepthStencilDescriptor alloc] init];
+    depth.label = to_ns_string(job.name.view());
+    depth.depthCompareFunction = job.depth_test
+                                     ? to_mtl_compare(job.depth_compare)
+                                     : MTLCompareFunctionAlways;
+    depth.depthWriteEnabled = job.depth_write ? YES : NO;
+    pipeline.depth_stencil =
+        [job.device newDepthStencilStateWithDescriptor:depth];
   }
   pipeline.topology = to_mtl_topology(job.topology);
   pipeline.cull = to_mtl_cull(job.cull);
