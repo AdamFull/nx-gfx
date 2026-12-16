@@ -555,6 +555,9 @@ bool VulkanDevice::create_instance(const gfx::device_desc &desc) {
   if (m_debug_utils)
     extensions.push_back(VK_EXT_DEBUG_UTILS_EXTENSION_NAME);
 
+  // The names point at this constant, not into the enumerated properties,
+  // which end with the block that reads them.
+  static constexpr const char *VALIDATION_LAYER = "VK_LAYER_KHRONOS_validation";
   nx::small_vector<const char *, 4> layers;
   if (desc.enable_validation) {
     u32 layer_count = 0;
@@ -565,9 +568,10 @@ bool VulkanDevice::create_instance(const gfx::device_desc &desc) {
 
     bool found = false;
     for (const auto &layer : available_layers) {
-      if (std::strcmp(layer.layerName, "VK_LAYER_KHRONOS_validation") == 0) {
-        layers.push_back(layer.layerName);
-        nx::logi(nx::log::rhi, "validation layer enabled: {}", layer.layerName);
+      if (std::strcmp(layer.layerName, VALIDATION_LAYER) == 0) {
+        layers.push_back(VALIDATION_LAYER);
+        nx::logi(nx::log::rhi, "validation layer enabled: {}",
+                 VALIDATION_LAYER);
         found = true;
         break;
       }
