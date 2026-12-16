@@ -59,7 +59,7 @@ struct MetalTexture {
   gfx::texture_usage_flags usage = gfx::texture_usage::None;
   gfx::resource_state state = gfx::resource_state::Undefined;
   u32 bindless_slot = BINDLESS_INVALID_INDEX;
-  bool heap_backed = false;
+  bool in_bindless_heap = false;
   bool owns_texture = true;
 };
 
@@ -68,7 +68,7 @@ struct MetalBuffer {
   u64 size = 0;
   gfx::buffer_usage_flags usage = gfx::buffer_usage::None;
   void *mapped = nullptr;
-  bool heap_backed = false;
+  bool in_bindless_heap = false;
   bool bindless_visible = false;
 };
 
@@ -124,8 +124,9 @@ struct BindlessHeap {
   // hence heaps - one useHeaps: covers everything inside.
 
   nx::vector<id<MTLHeap>> heaps;
-  /// Resources that could not come from a heap (shared or memoryless storage,
-  /// or an allocation the heaps refused) and must be named individually.
+  /// Resources outside these heaps (shared or memoryless storage, an
+  /// allocation they refused, or one placed in a caller's heap), named
+  /// individually.
   nx::vector<id<MTLResource>> resident;
   u64 heap_bytes = 0;
 };

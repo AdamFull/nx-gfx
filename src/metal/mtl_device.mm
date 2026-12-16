@@ -126,13 +126,13 @@ void collect_garbage(MetalDeviceState &state, const u64 completed_frame) {
         write_texture_descriptor(state, texture->bindless_slot, nil);
       for (const u32 slot : texture->uav_slots)
         free_rw_slot(state, slot);
-      if (!texture->heap_backed)
+      if (!texture->in_bindless_heap)
         forget_resident(state, texture->texture);
       state.textures.erase(pending.texture);
     }
 
     if (const MetalBuffer *buffer = state.buffers.try_get(pending.buffer)) {
-      if (!buffer->heap_backed && buffer->bindless_visible)
+      if (!buffer->in_bindless_heap && buffer->bindless_visible)
         forget_resident(state, buffer->buffer);
       state.buffers.erase(pending.buffer);
     }
@@ -767,7 +767,7 @@ gfx::texture_handle MetalDevice::create_texture(const gfx::texture_desc &desc) {
                                   desc.usage.has(gfx::texture_usage::Storage);
     if (bindless_visible) {
       texture.texture = alloc_bindless_texture(*m_state, info);
-      texture.heap_backed = texture.texture != nil;
+      texture.in_bindless_heap = texture.texture != nil;
     }
 
     if (texture.texture == nil)
@@ -819,8 +819,9 @@ gfx::texture_handle MetalDevice::create_texture(const gfx::texture_desc &desc) {
     write_texture_descriptor(*m_state, stored.bindless_slot, stored.texture);
   }
 
-  if (!stored.heap_backed && (desc.usage.has(gfx::texture_usage::Sampled) ||
-                              desc.usage.has(gfx::texture_usage::Storage)))
+  if (!stored.in_bindless_heap &&
+      (desc.usage.has(gfx::texture_usage::Sampled) ||
+       desc.usage.has(gfx::texture_usage::Storage)))
     track_resident(*m_state, stored.texture);
 
   return handle;
@@ -909,7 +910,6 @@ gfx::texture_handle MetalDevice::create_texture_in_heap(const gfx::texture_desc 
     }
     texture.texture.label = to_ns_string(desc.name);
   }
-  texture.heap_backed = true;
 
   texture.format = desc.format;
   texture.dimension = desc.dimension;
@@ -949,6 +949,10 @@ gfx::texture_handle MetalDevice::create_texture_in_heap(const gfx::texture_desc 
     stored.bindless_slot = bindless_index(handle);
     write_texture_descriptor(*m_state, stored.bindless_slot, stored.texture);
   }
+  // The caller's heap is not one bind_bindless names.
+  if (desc.usage.has(gfx::texture_usage::Sampled) ||
+      desc.usage.has(gfx::texture_usage::Storage))
+    track_resident(*m_state, stored.texture);
   return handle;
 }
 
@@ -1065,7 +1069,7 @@ gfx::buffer_handle MetalDevice::create_buffer(const gfx::buffer_desc &desc) {
     buffer.bindless_visible = desc.usage.has(gfx::buffer_usage::DeviceAddress);
     if (buffer.bindless_visible) {
       buffer.buffer = alloc_bindless_buffer(*m_state, desc.size, options);
-      buffer.heap_backed = buffer.buffer != nil;
+      buffer.in_bindless_heap = buffer.buffer != nil;
     }
 
     if (buffer.buffer == nil)
@@ -1091,7 +1095,7 @@ gfx::buffer_handle MetalDevice::create_buffer(const gfx::buffer_desc &desc) {
     return {};
 
   MetalBuffer &stored = *m_state->buffers.try_get(handle);
-  if (stored.bindless_visible && !stored.heap_backed)
+  if (stored.bindless_visible && !stored.in_bindless_heap)
     track_resident(*m_state, stored.buffer);
 
   return handle;

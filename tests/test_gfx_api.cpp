@@ -1,11 +1,14 @@
 #include "core/foundation/diagnostics/log.h"
+#include "core/foundation/platform/filesystem.h"
 #include "framework/nxtest.h"
 #include "owned_device.h"
+#include "pipeline_test_utils.h"
 
 #include "nx/gfx/bindless.h"
 #include "nx/gfx/commands.h"
 #include "nx/gfx/device.h"
 #include "nx/gfx/frame.h"
+#include "nx/gfx/native.h"
 #include "nx/gfx/resources.h"
 #include "nx/gfx/upload.h"
 
@@ -226,6 +229,91 @@ TEST_CASE("gfx: a readback sees what the frames before it wrote") {
   gfx::destroy_texture(dev, texture);
   gfx::destroy_buffer(dev, target);
   gfx::destroy_buffer(dev, source);
+}
+
+TEST_CASE("gfx: a texture placed in a heap is read through its bindless "
+          "slot") {
+  nx::gfx::test::OwnedDevice dev;
+  if (!dev.init({.application_name = "nx gfx tests"}))
+    SKIP_NO_DEVICE();
+  const bool metal = gfx::native(dev).api == gfx::native_api::Metal;
+  const nx::string base = nx::string(NX_GFX_TEST_SHADER_DIR) + "/native_read";
+  auto code = nx::fs::file_read(
+      nx::fs::path_view(base + (metal ? ".metallib" : ".spv")));
+  auto refl = nx::fs::file_read_text(nx::fs::path_view(base + ".refl.json"));
+  if (!code.has_value() || !refl.has_value())
+    SKIP_UNBUILT("test shaders are not built in this configuration");
+
+  const gfx::shader_handle shader = nx::gfx::test::create_shader(
+      dev,
+      {.name = "heap read", .code = code->data(), .code_size = code->size()},
+      refl->view());
+  REQUIRE(shader.valid());
+  const gfx::pipeline_handle read = nx::gfx::test::compile_pipeline(
+      dev, gfx::compute_pipeline_desc{
+               .name = "heap read",
+               .compute = {.shader = shader, .entry_point = "read_main"}});
+  REQUIRE(read.valid());
+
+  const gfx::texture_desc placed{.name = "heap placed",
+                                 .format = gfx::format::RGBA32_FLOAT,
+                                 .width = 4,
+                                 .height = 4,
+                                 .usage = gfx::texture_usage::Sampled |
+                                          gfx::texture_usage::CopyDst};
+  const gfx::memory_requirements needs = gfx::texture_requirements(dev, placed);
+  REQUIRE(needs.size > 0);
+  const gfx::heap_handle heap = gfx::create_heap(
+      dev,
+      {.name = "heap read", .size = needs.size, .alignment = needs.alignment});
+  REQUIRE(heap.valid());
+  const gfx::texture_handle texture =
+      gfx::create_texture_in_heap(dev, placed, heap, 0);
+  REQUIRE(texture.valid());
+
+  constexpr float TEXEL[4] = {0.25f, 0.5f, 0.75f, 1.0f};
+  std::vector<u8> texels(4 * 4 * sizeof(TEXEL));
+  for (usize i = 0; i < texels.size(); i += sizeof(TEXEL))
+    std::memcpy(texels.data() + i, TEXEL, sizeof(TEXEL));
+  const gfx::image_subresource whole{
+      .size = texels.size(), .width = 4, .height = 4, .row_pitch = 64};
+  gfx::wait_upload(dev, gfx::upload_texture(dev, texture, texels, {&whole, 1}));
+
+  const gfx::buffer_handle out =
+      gfx::create_buffer(dev, {.name = "heap read out",
+                               .size = sizeof(TEXEL),
+                               .usage = gfx::buffer_usage::Storage |
+                                        gfx::buffer_usage::DeviceAddress,
+                               .memory = gfx::memory_usage::Readback,
+                               .persistently_mapped = true});
+  REQUIRE(out.valid());
+  std::memset(gfx::buffer_mapped(dev, out), 0, sizeof(TEXEL));
+
+  struct Push {
+    u64 out = 0;
+    u32 texture = 0;
+  };
+  const Push push{.out = gfx::buffer_address(dev, out),
+                  .texture = NxTexture2D<float>::from_indices(
+                                 gfx::texture_index(dev, texture), 0)
+                                 .value};
+  gfx::command_list *cmd = gfx::begin_headless_frame(dev);
+  REQUIRE(cmd != nullptr);
+  gfx::bind_pipeline(*cmd, read);
+  gfx::push_constants(*cmd, &push, sizeof(push));
+  gfx::dispatch(*cmd, 1);
+  REQUIRE(gfx::end_headless_frame(dev));
+  gfx::wait_idle(dev);
+
+  float got[4] = {};
+  std::memcpy(got, gfx::buffer_mapped(dev, out), sizeof(got));
+  CHECK(std::memcmp(got, TEXEL, sizeof(TEXEL)) == 0);
+
+  gfx::destroy_buffer(dev, out);
+  gfx::destroy_texture(dev, texture);
+  gfx::destroy_heap(dev, heap);
+  gfx::destroy_pipeline(dev, read);
+  gfx::destroy_shader(dev, shader);
 }
 
 TEST_CASE("gfx: a device shut down with a heap still made frees it") {
