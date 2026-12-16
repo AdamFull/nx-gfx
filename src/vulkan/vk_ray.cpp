@@ -122,10 +122,11 @@ to_vk_geometry_flags(const gfx::ray_geometry_flags flags) noexcept {
 }
 
 [[nodiscard]] gfx::acceleration_structure_sizes
-query_sizes(const VkDevice device, BuildInput &input) noexcept {
+query_sizes(const VolkDeviceTable &vk, const VkDevice device,
+            BuildInput &input) noexcept {
   VkAccelerationStructureBuildSizesInfoKHR sizes{
       VK_STRUCTURE_TYPE_ACCELERATION_STRUCTURE_BUILD_SIZES_INFO_KHR};
-  vkGetAccelerationStructureBuildSizesKHR(
+  vk.vkGetAccelerationStructureBuildSizesKHR(
       device, VK_ACCELERATION_STRUCTURE_BUILD_TYPE_DEVICE_KHR, &input.info,
       input.counts.data(), &sizes);
   return {.structure = sizes.accelerationStructureSize,
@@ -140,7 +141,7 @@ gfx::acceleration_structure_sizes VulkanDevice::acceleration_structure_sizes(
   BuildInput input;
   if (!m_caps.acceleration_structures || !describe(m_caps, desc, input))
     return {};
-  return query_sizes(m_device, input);
+  return query_sizes(m_vk, m_device, input);
 }
 
 gfx::acceleration_structure_sizes VulkanDevice::acceleration_structure_sizes(
@@ -148,7 +149,7 @@ gfx::acceleration_structure_sizes VulkanDevice::acceleration_structure_sizes(
   BuildInput input;
   if (!m_caps.acceleration_structures || !describe(m_caps, desc, input))
     return {};
-  return query_sizes(m_device, input);
+  return query_sizes(m_vk, m_device, input);
 }
 
 gfx::acceleration_structure_handle VulkanDevice::create_acceleration_structure(
@@ -180,7 +181,7 @@ gfx::acceleration_structure_handle VulkanDevice::create_acceleration_structure(
   info.type = desc.kind == gfx::acceleration_structure_kind::Top
                   ? VK_ACCELERATION_STRUCTURE_TYPE_TOP_LEVEL_KHR
                   : VK_ACCELERATION_STRUCTURE_TYPE_BOTTOM_LEVEL_KHR;
-  if (NX_VK_DEVICE_CHECK(*this, vkCreateAccelerationStructureKHR(
+  if (NX_VK_DEVICE_CHECK(*this, m_vk.vkCreateAccelerationStructureKHR(
                                     m_device, &info, nullptr,
                                     &structure.structure)) != VK_SUCCESS) {
     destroy_buffer(structure.buffer);
@@ -190,7 +191,7 @@ gfx::acceleration_structure_handle VulkanDevice::create_acceleration_structure(
       VK_STRUCTURE_TYPE_ACCELERATION_STRUCTURE_DEVICE_ADDRESS_INFO_KHR};
   where.accelerationStructure = structure.structure;
   structure.address =
-      vkGetAccelerationStructureDeviceAddressKHR(m_device, &where);
+      m_vk.vkGetAccelerationStructureDeviceAddressKHR(m_device, &where);
   set_object_name(vk_handle_value(structure.structure),
                   VK_OBJECT_TYPE_ACCELERATION_STRUCTURE_KHR, desc.name);
 
@@ -239,7 +240,8 @@ namespace {
     why = "inside a render pass";
   else if (scratch_address == 0 || scratch_address % alignment != 0)
     why = "scratch missing or misaligned";
-  else if (query_sizes(device.vk_device(), input).structure > structure->size)
+  else if (query_sizes(device.vk(), device.vk_device(), input).structure >
+           structure->size)
     why = "the structure is too small";
   if (why != nullptr) {
     nx::loge(nx::log::rhi, "build_acceleration_structure: {}", why);
@@ -256,7 +258,7 @@ namespace {
   for (const u32 count : input.counts)
     ranges.push_back({.primitiveCount = count});
   const VkAccelerationStructureBuildRangeInfoKHR *const range = ranges.data();
-  vkCmdBuildAccelerationStructuresKHR(cmd, 1, &input.info, &range);
+  device.vk().vkCmdBuildAccelerationStructuresKHR(cmd, 1, &input.info, &range);
   return true;
 }
 
@@ -338,8 +340,9 @@ VulkanDevice::create_compacted_size_pool(const u32 count) {
   VulkanQueryPool queries;
   queries.count = count;
   queries.type = info.queryType;
-  if (NX_VK_DEVICE_CHECK(*this, vkCreateQueryPool(m_device, &info, nullptr,
-                                                  &queries.pool)) != VK_SUCCESS)
+  if (NX_VK_DEVICE_CHECK(*this, m_vk.vkCreateQueryPool(m_device, &info, nullptr,
+                                                       &queries.pool)) !=
+      VK_SUCCESS)
     return {};
   set_object_name(vk_handle_value(queries.pool), VK_OBJECT_TYPE_QUERY_POOL,
                   "compacted sizes");
@@ -356,7 +359,7 @@ bool VulkanDevice::read_compacted_sizes(const gfx::query_pool_handle handle,
       first >= queries->count || out.size() > queries->count - first)
     return false;
   const u32 count = nx::cast<u32>(out.size());
-  return NX_VK_DEVICE_CHECK(*this, vkGetQueryPoolResults(
+  return NX_VK_DEVICE_CHECK(*this, m_vk.vkGetQueryPoolResults(
                                        m_device, queries->pool, first, count,
                                        nx::cast<usize>(count) * sizeof(u64),
                                        out.data(), sizeof(u64),
@@ -393,7 +396,7 @@ void VulkanCommandContext::write_compacted_sizes(
     nx::loge(nx::log::rhi, "write_compacted_sizes: {}", why);
     return;
   }
-  vkCmdWriteAccelerationStructuresPropertiesKHR(
+  m_device->vk().vkCmdWriteAccelerationStructuresPropertiesKHR(
       m_cmd, nx::cast<u32>(natives.size()), natives.data(),
       VK_QUERY_TYPE_ACCELERATION_STRUCTURE_COMPACTED_SIZE_KHR, queries->pool,
       first);
@@ -430,7 +433,7 @@ bool VulkanCommandContext::copy_acceleration_structure(
   info.dst = to->structure;
   info.mode = compact ? VK_COPY_ACCELERATION_STRUCTURE_MODE_COMPACT_KHR
                       : VK_COPY_ACCELERATION_STRUCTURE_MODE_CLONE_KHR;
-  vkCmdCopyAccelerationStructureKHR(m_cmd, &info);
+  m_device->vk().vkCmdCopyAccelerationStructureKHR(m_cmd, &info);
   return true;
 }
 

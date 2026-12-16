@@ -49,8 +49,9 @@ VkResult submit_graphics(device &dev,
                          const VkFence fence) noexcept {
   const nx::scoped_lock<nx::mutex> held(
       be(dev).queue_lock(queue_type::Graphics));
-  return vkQueueSubmit(be(dev).graphics_queue(), nx::cast<u32>(submits.size()),
-                       submits.data(), fence);
+  return be(dev).vk().vkQueueSubmit(be(dev).graphics_queue(),
+                                    nx::cast<u32>(submits.size()),
+                                    submits.data(), fence);
 }
 
 VkResult check(const device &dev, const VkResult result, const char *const call,

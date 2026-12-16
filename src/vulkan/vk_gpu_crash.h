@@ -22,9 +22,9 @@ public:
   /// Detailed reporter starts Nsight Aftermath, where it is built in, on an
   /// NVIDIA GPU; any other vendor's GPU never loads it.
   void choose_tools(u32 vendor_id) noexcept;
-  void attach(VkDevice device, nx::string_view device_name,
-              VulkanFaultRoute route, bool vendor_binary,
-              bool address_tracking);
+  void attach(const VolkDeviceTable &vk, VkDevice device,
+              nx::string_view device_name, VulkanFaultRoute route,
+              bool vendor_binary, bool address_tracking);
   void reset() noexcept;
   /// @p add puts in a report what only the device knows.
   void set_context(nx::function<void(gfx::gpu_crash_report &)> add) {
@@ -82,6 +82,7 @@ private:
   void collect_ext(gfx::gpu_crash_report &out);
   void append_objects_and_bindings(gfx::gpu_crash_report &out);
 
+  const VolkDeviceTable *m_vk = nullptr;
   VkDevice m_device = VK_NULL_HANDLE;
   nx::string m_device_name;
   VulkanFaultRoute m_route = VulkanFaultRoute::None;

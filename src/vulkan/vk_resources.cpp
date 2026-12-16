@@ -78,8 +78,9 @@ bool VulkanDevice::create_texture_views(VulkanTexture &texture,
                                         const nx::string_view name) {
   const auto make_view = [&](const VkImageViewCreateInfo &info,
                              VkImageView &out) -> bool {
-    return NX_VK_DEVICE_CHECK(*this, vkCreateImageView(m_device, &info, nullptr,
-                                                       &out)) == VK_SUCCESS;
+    return NX_VK_DEVICE_CHECK(
+               *this, m_vk.vkCreateImageView(m_device, &info, nullptr, &out)) ==
+           VK_SUCCESS;
   };
 
   if (texture.usage & gfx::texture_usage::Sampled) {
@@ -192,11 +193,11 @@ VulkanDevice::create_texture(const gfx::texture_desc &desc) {
 
   if (!create_texture_views(texture, desc.name)) {
     for (const VkImageView view : texture.uavs)
-      vkDestroyImageView(m_device, view, nullptr);
+      m_vk.vkDestroyImageView(m_device, view, nullptr);
     if (texture.srv != VK_NULL_HANDLE)
-      vkDestroyImageView(m_device, texture.srv, nullptr);
+      m_vk.vkDestroyImageView(m_device, texture.srv, nullptr);
     if (texture.rtv != VK_NULL_HANDLE)
-      vkDestroyImageView(m_device, texture.rtv, nullptr);
+      m_vk.vkDestroyImageView(m_device, texture.rtv, nullptr);
     vmaDestroyImage(m_allocator, texture.image, texture.allocation);
     return {};
   }
@@ -259,7 +260,7 @@ VulkanDevice::wrap_texture(const gfx::vk::wrapped_image &image) {
   texture.owns_image = false;
   if (!create_texture_views(texture, image.name)) {
     if (texture.srv != VK_NULL_HANDLE)
-      vkDestroyImageView(m_device, texture.srv, nullptr);
+      m_vk.vkDestroyImageView(m_device, texture.srv, nullptr);
     return {};
   }
   texture.release = image.release;
@@ -283,13 +284,13 @@ VulkanDevice::texture_requirements(const gfx::texture_desc &desc) const {
   const VkImageCreateInfo info = to_image_create_info(desc);
 
   VkImage image = VK_NULL_HANDLE;
-  if (NX_VK_DEVICE_CHECK(
-          *this, vkCreateImage(m_device, &info, nullptr, &image)) != VK_SUCCESS)
+  if (NX_VK_DEVICE_CHECK(*this, m_vk.vkCreateImage(m_device, &info, nullptr,
+                                                   &image)) != VK_SUCCESS)
     return {};
 
   VkMemoryRequirements result{};
-  vkGetImageMemoryRequirements(m_device, image, &result);
-  vkDestroyImage(m_device, image, nullptr);
+  m_vk.vkGetImageMemoryRequirements(m_device, image, &result);
+  m_vk.vkDestroyImage(m_device, image, nullptr);
 
   return gfx::memory_requirements{
       .size = result.size,
@@ -397,12 +398,12 @@ VulkanDevice::create_texture_in_heap(const gfx::texture_desc &desc,
 
   if (!create_texture_views(texture, desc.name)) {
     for (const VkImageView view : texture.uavs)
-      vkDestroyImageView(m_device, view, nullptr);
+      m_vk.vkDestroyImageView(m_device, view, nullptr);
     if (texture.srv != VK_NULL_HANDLE)
-      vkDestroyImageView(m_device, texture.srv, nullptr);
+      m_vk.vkDestroyImageView(m_device, texture.srv, nullptr);
     if (texture.rtv != VK_NULL_HANDLE)
-      vkDestroyImageView(m_device, texture.rtv, nullptr);
-    vkDestroyImage(m_device, texture.image, nullptr);
+      m_vk.vkDestroyImageView(m_device, texture.rtv, nullptr);
+    m_vk.vkDestroyImage(m_device, texture.image, nullptr);
     return {};
   }
 
@@ -526,8 +527,8 @@ bool VulkanDevice::set_texture_view_base_mip(const gfx::texture_handle handle,
 
   const VkImageViewCreateInfo info = sampled_view_info(*tex, base_mip);
   VkImageView view = VK_NULL_HANDLE;
-  if (NX_VK_DEVICE_CHECK(*this, vkCreateImageView(m_device, &info, nullptr,
-                                                  &view)) != VK_SUCCESS)
+  if (NX_VK_DEVICE_CHECK(*this, m_vk.vkCreateImageView(m_device, &info, nullptr,
+                                                       &view)) != VK_SUCCESS)
     return false;
   set_object_name(
       vk_handle_value(view), VK_OBJECT_TYPE_IMAGE_VIEW,
@@ -627,7 +628,7 @@ VulkanDevice::create_buffer(const gfx::buffer_desc &desc,
         VK_STRUCTURE_TYPE_BUFFER_DEVICE_ADDRESS_INFO};
     address_info.buffer = buffer.buffer;
     buffer.device_address =
-        vkGetBufferDeviceAddressKHR(m_device, &address_info);
+        m_vk.vkGetBufferDeviceAddressKHR(m_device, &address_info);
   }
 
   gfx::buffer_handle handle;
@@ -674,8 +675,8 @@ VulkanDevice::create_sampler(const gfx::sampler_desc &desc) {
   info.borderColor = VK_BORDER_COLOR_FLOAT_OPAQUE_BLACK;
 
   VulkanSampler sampler;
-  if (NX_VK_DEVICE_CHECK(
-          *this, vkCreateSampler(m_device, &info, nullptr, &sampler.sampler)) !=
+  if (NX_VK_DEVICE_CHECK(*this, m_vk.vkCreateSampler(m_device, &info, nullptr,
+                                                     &sampler.sampler)) !=
       VK_SUCCESS) {
     nx::loge(nx::log::rhi, "create_sampler('{}') failed", desc.name);
     return {};
@@ -693,7 +694,7 @@ VulkanDevice::create_sampler(const gfx::sampler_desc &desc) {
   if (!fits) {
     nx::loge(nx::log::rhi, "create_sampler('{}'): all {} sampler slots taken",
              desc.name, m_bindless.max_samplers);
-    vkDestroySampler(m_device, sampler.sampler, nullptr);
+    m_vk.vkDestroySampler(m_device, sampler.sampler, nullptr);
     return {};
   }
   set_object_name(vk_handle_value(sampler.sampler), VK_OBJECT_TYPE_SAMPLER,
@@ -720,8 +721,9 @@ gfx::query_pool_handle VulkanDevice::create_timestamp_pool(const u32 count) {
 
   VulkanQueryPool queries;
   queries.count = count;
-  if (NX_VK_DEVICE_CHECK(*this, vkCreateQueryPool(m_device, &info, nullptr,
-                                                  &queries.pool)) != VK_SUCCESS)
+  if (NX_VK_DEVICE_CHECK(*this, m_vk.vkCreateQueryPool(m_device, &info, nullptr,
+                                                       &queries.pool)) !=
+      VK_SUCCESS)
     return {};
   set_object_name(vk_handle_value(queries.pool), VK_OBJECT_TYPE_QUERY_POOL,
                   "render graph timestamps");
@@ -746,7 +748,7 @@ bool VulkanDevice::read_timestamps(const gfx::query_pool_handle handle,
 
   // No WAIT bit: a pool the GPU has not finished with answers NOT_READY, and
   // the caller reads an older one rather than stalling the frame to time it.
-  return NX_VK_DEVICE_CHECK(*this, vkGetQueryPoolResults(
+  return NX_VK_DEVICE_CHECK(*this, m_vk.vkGetQueryPoolResults(
                                        m_device, queries->pool, 0, count,
                                        nx::cast<usize>(count) * sizeof(u64),
                                        out.data(), sizeof(u64),
@@ -840,9 +842,9 @@ bool VulkanCommandContext::copy_texture_to_buffer(
   copy.bufferRowLength = nx::cast<u32>(row_pitch / texel);
   copy.imageSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, mip, layer, 1};
   copy.imageExtent = {width, height, 1};
-  vkCmdCopyImageToBuffer(m_cmd, texture->image,
-                         VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, buffer->buffer,
-                         1, &copy);
+  m_device->vk().vkCmdCopyImageToBuffer(m_cmd, texture->image,
+                                        VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL,
+                                        buffer->buffer, 1, &copy);
 
   VkBufferMemoryBarrier2 host{VK_STRUCTURE_TYPE_BUFFER_MEMORY_BARRIER_2};
   host.srcStageMask = VK_PIPELINE_STAGE_2_COPY_BIT;
@@ -857,7 +859,7 @@ bool VulkanCommandContext::copy_texture_to_buffer(
   VkDependencyInfo dependency{VK_STRUCTURE_TYPE_DEPENDENCY_INFO};
   dependency.bufferMemoryBarrierCount = 1;
   dependency.pBufferMemoryBarriers = &host;
-  vkCmdPipelineBarrier2KHR(m_cmd, &dependency);
+  m_device->vk().vkCmdPipelineBarrier2KHR(m_cmd, &dependency);
   return true;
 }
 
@@ -881,7 +883,8 @@ bool VulkanCommandContext::copy_buffer(
   copy.srcOffset = source_offset;
   copy.dstOffset = destination_offset;
   copy.size = size;
-  vkCmdCopyBuffer(m_cmd, source->buffer, destination->buffer, 1, &copy);
+  m_device->vk().vkCmdCopyBuffer(m_cmd, source->buffer, destination->buffer, 1,
+                                 &copy);
 
   VkBufferMemoryBarrier2 host{VK_STRUCTURE_TYPE_BUFFER_MEMORY_BARRIER_2};
   host.srcStageMask = VK_PIPELINE_STAGE_2_COPY_BIT;
@@ -896,7 +899,7 @@ bool VulkanCommandContext::copy_buffer(
   VkDependencyInfo dependency{VK_STRUCTURE_TYPE_DEPENDENCY_INFO};
   dependency.bufferMemoryBarrierCount = 1;
   dependency.pBufferMemoryBarriers = &host;
-  vkCmdPipelineBarrier2KHR(m_cmd, &dependency);
+  m_device->vk().vkCmdPipelineBarrier2KHR(m_cmd, &dependency);
   return true;
 }
 
@@ -1003,7 +1006,7 @@ void VulkanCommandContext::barrier(const gfx::texture_barrier *textures,
   dependency.pImageMemoryBarriers = image_barriers.data();
   dependency.bufferMemoryBarrierCount = nx::cast<u32>(buffer_barriers.size());
   dependency.pBufferMemoryBarriers = buffer_barriers.data();
-  vkCmdPipelineBarrier2KHR(m_cmd, &dependency);
+  m_device->vk().vkCmdPipelineBarrier2KHR(m_cmd, &dependency);
 }
 
 namespace {
@@ -1029,7 +1032,7 @@ samples_of(const VulkanTexture &texture) noexcept {
   return nx::cast<VkSampleCountFlagBits>(nx::max(texture.samples, 1u));
 }
 
-void begin_rendering(const VkCommandBuffer cmd,
+void begin_rendering(const VolkDeviceTable &vk, const VkCommandBuffer cmd,
                      const std::span<const PassColor> colors,
                      const PassDepth &depth, const VkRect2D area) {
   nx::fixed_vector<VkRenderingAttachmentInfo, MAX_COLOR_ATTACHMENTS> infos;
@@ -1067,7 +1070,7 @@ void begin_rendering(const VkCommandBuffer cmd,
   info.colorAttachmentCount = nx::cast<u32>(infos.size());
   info.pColorAttachments = infos.data();
   info.pDepthAttachment = depth.texture != nullptr ? &depth_info : nullptr;
-  vkCmdBeginRenderingKHR(cmd, &info);
+  vk.vkCmdBeginRenderingKHR(cmd, &info);
 }
 
 [[nodiscard]] FramebufferAttachment
@@ -1082,7 +1085,8 @@ framebuffer_attachment(const VulkanTexture &texture) noexcept {
 
 /// The same pass as begin_rendering, as a render pass over an imageless
 /// framebuffer; false if either could not be made.
-[[nodiscard]] bool begin_pass_object(const VkCommandBuffer cmd,
+[[nodiscard]] bool begin_pass_object(const VolkDeviceTable &vk,
+                                     const VkCommandBuffer cmd,
                                      VulkanRenderPasses &passes,
                                      const std::span<const PassColor> colors,
                                      const PassDepth &depth,
@@ -1148,7 +1152,7 @@ framebuffer_attachment(const VulkanTexture &texture) noexcept {
   info.renderArea = area;
   info.clearValueCount = count;
   info.pClearValues = clears;
-  vkCmdBeginRenderPass(cmd, &info, VK_SUBPASS_CONTENTS_INLINE);
+  vk.vkCmdBeginRenderPass(cmd, &info, VK_SUBPASS_CONTENTS_INLINE);
   return true;
 }
 
@@ -1210,8 +1214,9 @@ void VulkanCommandContext::begin_render_pass(
   const VkRect2D area{{desc.render_area.offset.x, desc.render_area.offset.y},
                       {width, height}};
   if (m_device->dynamic_rendering()) {
-    begin_rendering(m_cmd, colors, depth, area);
-  } else if (!begin_pass_object(m_cmd, m_device->render_passes(), colors, depth,
+    begin_rendering(m_device->vk(), m_cmd, colors, depth, area);
+  } else if (!begin_pass_object(m_device->vk(), m_cmd,
+                                m_device->render_passes(), colors, depth,
                                 area)) {
     pop_debug_group();
     return;
@@ -1228,9 +1233,9 @@ void VulkanCommandContext::end_render_pass() {
   if (!m_in_render_pass)
     return;
   if (m_device->dynamic_rendering())
-    vkCmdEndRenderingKHR(m_cmd);
+    m_device->vk().vkCmdEndRenderingKHR(m_cmd);
   else
-    vkCmdEndRenderPass(m_cmd);
+    m_device->vk().vkCmdEndRenderPass(m_cmd);
   m_in_render_pass = false;
   pop_debug_group();
 }
@@ -1247,7 +1252,7 @@ void VulkanCommandContext::set_viewport(const gfx::viewport &viewport) {
   vk.height = -viewport.height;
   vk.minDepth = viewport.min_depth;
   vk.maxDepth = viewport.max_depth;
-  vkCmdSetViewport(m_cmd, 0, 1, &vk);
+  m_device->vk().vkCmdSetViewport(m_cmd, 0, 1, &vk);
 }
 
 void VulkanCommandContext::set_scissor(const gfx::rect2d &rect) {
@@ -1255,7 +1260,7 @@ void VulkanCommandContext::set_scissor(const gfx::rect2d &rect) {
     return;
   const VkRect2D vk{{rect.offset.x, rect.offset.y},
                     {rect.extent.width, rect.extent.height}};
-  vkCmdSetScissor(m_cmd, 0, 1, &vk);
+  m_device->vk().vkCmdSetScissor(m_cmd, 0, 1, &vk);
 }
 
 void VulkanCommandContext::reset_queries(const gfx::query_pool_handle pool,
@@ -1269,8 +1274,8 @@ void VulkanCommandContext::reset_queries(const gfx::query_pool_handle pool,
     nx::loge(nx::log::rhi, "reset_queries inside a render pass");
     return;
   }
-  vkCmdResetQueryPool(m_cmd, queries->pool, first,
-                      nx::min(count, queries->count));
+  m_device->vk().vkCmdResetQueryPool(m_cmd, queries->pool, first,
+                                     nx::min(count, queries->count));
 }
 
 void VulkanCommandContext::write_timestamp(const gfx::query_pool_handle pool,
@@ -1280,8 +1285,8 @@ void VulkanCommandContext::write_timestamp(const gfx::query_pool_handle pool,
   const VulkanQueryPool *const queries = m_device->query_pool(pool);
   if (queries == nullptr || index >= queries->count)
     return;
-  vkCmdWriteTimestamp2KHR(m_cmd, VK_PIPELINE_STAGE_2_BOTTOM_OF_PIPE_BIT,
-                          queries->pool, index);
+  m_device->vk().vkCmdWriteTimestamp2KHR(
+      m_cmd, VK_PIPELINE_STAGE_2_BOTTOM_OF_PIPE_BIT, queries->pool, index);
 }
 
 void VulkanCommandContext::push_debug_group(const nx::string_view name,
@@ -1306,7 +1311,7 @@ void VulkanCommandContext::push_debug_group(const nx::string_view name,
   label.color[1] = g;
   label.color[2] = b;
   label.color[3] = 1.f;
-  vkCmdBeginDebugUtilsLabelEXT(m_cmd, &label);
+  m_device->vki().vkCmdBeginDebugUtilsLabelEXT(m_cmd, &label);
 }
 
 void VulkanCommandContext::pop_debug_group() {
@@ -1322,7 +1327,7 @@ void VulkanCommandContext::pop_debug_group() {
   }
   if (!m_device->debug_utils_enabled())
     return;
-  vkCmdEndDebugUtilsLabelEXT(m_cmd);
+  m_device->vki().vkCmdEndDebugUtilsLabelEXT(m_cmd);
 }
 
 } // namespace nx::gfx::detail

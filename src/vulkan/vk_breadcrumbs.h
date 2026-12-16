@@ -46,7 +46,7 @@ public:
   };
 
   /// False where it could not get its memory; marks then do nothing.
-  [[nodiscard]] bool init(VmaAllocator allocator);
+  [[nodiscard]] bool init(const VolkDeviceTable &vk, VmaAllocator allocator);
   void shutdown() noexcept;
   [[nodiscard]] bool active() const noexcept {
     return m_buffer != VK_NULL_HANDLE;
@@ -67,6 +67,7 @@ public:
                                               u32 next, usize most);
 
 private:
+  const VolkDeviceTable *m_vk = nullptr;
   VmaAllocator m_allocator = VK_NULL_HANDLE;
   VkBuffer m_buffer = VK_NULL_HANDLE;
   VmaAllocation m_allocation = VK_NULL_HANDLE;

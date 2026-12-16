@@ -10,11 +10,12 @@
 namespace nx::gfx::detail {
 namespace {
 
-[[nodiscard]] bool surface_resized(VkPhysicalDevice physical,
+[[nodiscard]] bool surface_resized(const VolkInstanceTable &vki,
+                                   VkPhysicalDevice physical,
                                    VkSurfaceKHR surface,
                                    const VkExtent2D current) noexcept {
   VkSurfaceCapabilitiesKHR caps{};
-  if (vkGetPhysicalDeviceSurfaceCapabilitiesKHR(physical, surface, &caps) !=
+  if (vki.vkGetPhysicalDeviceSurfaceCapabilitiesKHR(physical, surface, &caps) !=
       VK_SUCCESS)
     return false;
   if (caps.currentExtent.width == 0xFFFFFFFFu)
@@ -66,7 +67,7 @@ from_vk_composite_alpha(const VkCompositeAlphaFlagBitsKHR bit) noexcept {
   }
 }
 
-VkSurfaceKHR create_surface(VkInstance instance,
+VkSurfaceKHR create_surface(const VolkInstanceTable &vki, VkInstance instance,
                             const nx::NativeWindowHandle &window) noexcept {
   VkSurfaceKHR surface = VK_NULL_HANDLE;
 
@@ -77,7 +78,8 @@ VkSurfaceKHR create_surface(VkInstance instance,
         VK_STRUCTURE_TYPE_WIN32_SURFACE_CREATE_INFO_KHR};
     info.hinstance = nx::cast<HINSTANCE>(GetModuleHandleW(nullptr));
     info.hwnd = nx::cast<HWND>(window.window);
-    NX_VK_CHECK(vkCreateWin32SurfaceKHR(instance, &info, nullptr, &surface));
+    NX_VK_CHECK(
+        vki.vkCreateWin32SurfaceKHR(instance, &info, nullptr, &surface));
     break;
   }
 #endif
@@ -86,7 +88,8 @@ VkSurfaceKHR create_surface(VkInstance instance,
     VkAndroidSurfaceCreateInfoKHR info{
         VK_STRUCTURE_TYPE_ANDROID_SURFACE_CREATE_INFO_KHR};
     info.window = nx::cast<ANativeWindow *>(window.window);
-    NX_VK_CHECK(vkCreateAndroidSurfaceKHR(instance, &info, nullptr, &surface));
+    NX_VK_CHECK(
+        vki.vkCreateAndroidSurfaceKHR(instance, &info, nullptr, &surface));
     break;
   }
 #endif
@@ -97,7 +100,7 @@ VkSurfaceKHR create_surface(VkInstance instance,
     info.dpy = nx::cast<Display *>(window.display);
     info.window =
         nx::cast<::Window>(reinterpret_cast<uintptr_t>(window.window));
-    NX_VK_CHECK(vkCreateXlibSurfaceKHR(instance, &info, nullptr, &surface));
+    NX_VK_CHECK(vki.vkCreateXlibSurfaceKHR(instance, &info, nullptr, &surface));
     break;
   }
 #endif
@@ -107,7 +110,8 @@ VkSurfaceKHR create_surface(VkInstance instance,
         VK_STRUCTURE_TYPE_WAYLAND_SURFACE_CREATE_INFO_KHR};
     info.display = nx::cast<wl_display *>(window.display);
     info.surface = nx::cast<wl_surface *>(window.window);
-    NX_VK_CHECK(vkCreateWaylandSurfaceKHR(instance, &info, nullptr, &surface));
+    NX_VK_CHECK(
+        vki.vkCreateWaylandSurfaceKHR(instance, &info, nullptr, &surface));
     break;
   }
 #endif
@@ -117,7 +121,8 @@ VkSurfaceKHR create_surface(VkInstance instance,
     VkMetalSurfaceCreateInfoEXT info{
         VK_STRUCTURE_TYPE_METAL_SURFACE_CREATE_INFO_EXT};
     info.pLayer = nx::cast<const CAMetalLayer *>(window.window);
-    NX_VK_CHECK(vkCreateMetalSurfaceEXT(instance, &info, nullptr, &surface));
+    NX_VK_CHECK(
+        vki.vkCreateMetalSurfaceEXT(instance, &info, nullptr, &surface));
     break;
   }
 #endif
@@ -142,12 +147,12 @@ VulkanDevice::create_swapchain(const gfx::swapchain_desc &desc) {
 
   VulkanSwapchain sc;
   const auto make = [&]() -> bool {
-    sc.surface = create_surface(m_instance, desc.window);
+    sc.surface = create_surface(m_vki, m_instance, desc.window);
     if (sc.surface == VK_NULL_HANDLE)
       return false;
 
     VkBool32 present_supported = VK_FALSE;
-    NX_VK_TRY(vkGetPhysicalDeviceSurfaceSupportKHR(
+    NX_VK_TRY(m_vki.vkGetPhysicalDeviceSurfaceSupportKHR(
         m_physical_device,
         m_queue_families[nx::cast<usize>(gfx::queue_type::Graphics)],
         sc.surface, &present_supported));
@@ -158,10 +163,10 @@ VulkanDevice::create_swapchain(const gfx::swapchain_desc &desc) {
 
     // Pick the present mode once; it cannot change without a rebuild anyway.
     u32 mode_count = 0;
-    NX_VK_TRY(vkGetPhysicalDeviceSurfacePresentModesKHR(
+    NX_VK_TRY(m_vki.vkGetPhysicalDeviceSurfacePresentModesKHR(
         m_physical_device, sc.surface, &mode_count, nullptr));
     nx::small_vector<VkPresentModeKHR, 8> modes(mode_count);
-    NX_VK_TRY(vkGetPhysicalDeviceSurfacePresentModesKHR(
+    NX_VK_TRY(m_vki.vkGetPhysicalDeviceSurfacePresentModesKHR(
         m_physical_device, sc.surface, &mode_count, modes.data()));
 
     const VkPresentModeKHR wanted = to_vk_present_mode(desc.present_mode);
@@ -176,14 +181,14 @@ VulkanDevice::create_swapchain(const gfx::swapchain_desc &desc) {
       nx::logw(nx::log::rhi, "present mode unsupported, falling back to FIFO");
 
     u32 format_count = 0;
-    NX_VK_TRY(vkGetPhysicalDeviceSurfaceFormatsKHR(
+    NX_VK_TRY(m_vki.vkGetPhysicalDeviceSurfaceFormatsKHR(
         m_physical_device, sc.surface, &format_count, nullptr));
     if (format_count == 0) {
       nx::logc(nx::log::rhi, "surface reports no formats");
       return false;
     }
     nx::small_vector<VkSurfaceFormatKHR, 32> formats(format_count);
-    NX_VK_TRY(vkGetPhysicalDeviceSurfaceFormatsKHR(
+    NX_VK_TRY(m_vki.vkGetPhysicalDeviceSurfaceFormatsKHR(
         m_physical_device, sc.surface, &format_count, formats.data()));
 
     // The first swapchain prefers the requested format, else takes whatever
@@ -217,8 +222,8 @@ VulkanDevice::create_swapchain(const gfx::swapchain_desc &desc) {
 #if defined(VK_USE_PLATFORM_WIN32_KHR)
     if (desc.alpha == gfx::surface_alpha::Premultiplied) {
       VkSurfaceCapabilitiesKHR caps{};
-      NX_VK_TRY(vkGetPhysicalDeviceSurfaceCapabilitiesKHR(m_physical_device,
-                                                          sc.surface, &caps));
+      NX_VK_TRY(m_vki.vkGetPhysicalDeviceSurfaceCapabilitiesKHR(
+          m_physical_device, sc.surface, &caps));
       if ((caps.supportedCompositeAlpha &
            VK_COMPOSITE_ALPHA_PRE_MULTIPLIED_BIT_KHR) == 0 &&
           create_composed_swapchain(sc, desc))
@@ -289,8 +294,8 @@ bool VulkanDevice::create_acquire_semaphores(VulkanSwapchain &sc) {
   VkSemaphoreCreateInfo info{VK_STRUCTURE_TYPE_SEMAPHORE_CREATE_INFO};
   for (u32 i = 0; i < m_frames_in_flight; ++i) {
     VkSemaphore semaphore = VK_NULL_HANDLE;
-    NX_VK_DEVICE_TRY(*this,
-                     vkCreateSemaphore(m_device, &info, nullptr, &semaphore));
+    NX_VK_DEVICE_TRY(
+        *this, m_vk.vkCreateSemaphore(m_device, &info, nullptr, &semaphore));
     set_object_name(vk_handle_value(semaphore), VK_OBJECT_TYPE_SEMAPHORE,
                     nx::format("frame {} acquire", i));
     sc.acquire_semaphores.push_back(semaphore);
@@ -301,8 +306,8 @@ bool VulkanDevice::create_acquire_semaphores(VulkanSwapchain &sc) {
 bool VulkanDevice::build_swapchain(VulkanSwapchain &sc, const u32 width,
                                    const u32 height) {
   VkSurfaceCapabilitiesKHR caps{};
-  NX_VK_TRY(vkGetPhysicalDeviceSurfaceCapabilitiesKHR(m_physical_device,
-                                                      sc.surface, &caps));
+  NX_VK_TRY(m_vki.vkGetPhysicalDeviceSurfaceCapabilitiesKHR(m_physical_device,
+                                                            sc.surface, &caps));
 
   VkExtent2D extent = caps.currentExtent;
   // 0xFFFFFFFF means "you choose"; otherwise the surface dictates the size and
@@ -356,12 +361,12 @@ bool VulkanDevice::build_swapchain(VulkanSwapchain &sc, const u32 width,
   info.oldSwapchain = sc.swapchain;
 
   VkSwapchainKHR new_swapchain = VK_NULL_HANDLE;
-  NX_VK_DEVICE_TRY(
-      *this, vkCreateSwapchainKHR(m_device, &info, nullptr, &new_swapchain));
+  NX_VK_DEVICE_TRY(*this, m_vk.vkCreateSwapchainKHR(m_device, &info, nullptr,
+                                                    &new_swapchain));
 
   destroy_backbuffer_views(sc);
   if (sc.swapchain != VK_NULL_HANDLE)
-    vkDestroySwapchainKHR(m_device, sc.swapchain, nullptr);
+    m_vk.vkDestroySwapchainKHR(m_device, sc.swapchain, nullptr);
   sc.swapchain = new_swapchain;
   sc.extent = extent;
   sc.alpha = from_vk_composite_alpha(info.compositeAlpha);
@@ -370,12 +375,12 @@ bool VulkanDevice::build_swapchain(VulkanSwapchain &sc, const u32 width,
                   "swapchain");
 
   u32 actual_count = 0;
-  NX_VK_DEVICE_TRY(*this, vkGetSwapchainImagesKHR(m_device, sc.swapchain,
-                                                  &actual_count, nullptr));
+  NX_VK_DEVICE_TRY(*this, m_vk.vkGetSwapchainImagesKHR(m_device, sc.swapchain,
+                                                       &actual_count, nullptr));
   nx::small_vector<VkImage, 4> images(actual_count);
   NX_VK_DEVICE_TRY(*this,
-                   vkGetSwapchainImagesKHR(m_device, sc.swapchain,
-                                           &actual_count, images.data()));
+                   m_vk.vkGetSwapchainImagesKHR(m_device, sc.swapchain,
+                                                &actual_count, images.data()));
 
   for (u32 i = 0; i < actual_count; ++i) {
     VulkanTexture texture;
@@ -397,8 +402,8 @@ bool VulkanDevice::build_swapchain(VulkanSwapchain &sc, const u32 width,
     view_info.subresourceRange.aspectMask = VK_IMAGE_ASPECT_COLOR_BIT;
     view_info.subresourceRange.levelCount = 1;
     view_info.subresourceRange.layerCount = 1;
-    NX_VK_DEVICE_TRY(
-        *this, vkCreateImageView(m_device, &view_info, nullptr, &texture.rtv));
+    NX_VK_DEVICE_TRY(*this, m_vk.vkCreateImageView(m_device, &view_info,
+                                                   nullptr, &texture.rtv));
 
     set_object_name(vk_handle_value(images[i]), VK_OBJECT_TYPE_IMAGE,
                     nx::format("swapchain image {}", i));
@@ -410,8 +415,8 @@ bool VulkanDevice::build_swapchain(VulkanSwapchain &sc, const u32 width,
     VkSemaphore release = VK_NULL_HANDLE;
     VkSemaphoreCreateInfo semaphore_info{
         VK_STRUCTURE_TYPE_SEMAPHORE_CREATE_INFO};
-    NX_VK_DEVICE_TRY(
-        *this, vkCreateSemaphore(m_device, &semaphore_info, nullptr, &release));
+    NX_VK_DEVICE_TRY(*this, m_vk.vkCreateSemaphore(m_device, &semaphore_info,
+                                                   nullptr, &release));
     set_object_name(vk_handle_value(release), VK_OBJECT_TYPE_SEMAPHORE,
                     nx::format("swapchain image {} release", i));
     sc.release_semaphores.push_back(release);
@@ -463,7 +468,7 @@ void VulkanDevice::destroy_backbuffer_views(VulkanSwapchain &sc) noexcept {
   for (const gfx::texture_handle handle : sc.backbuffers) {
     if (const VulkanTexture *texture = m_textures.try_get(handle)) {
       if (texture->rtv != VK_NULL_HANDLE)
-        vkDestroyImageView(m_device, texture->rtv, nullptr);
+        m_vk.vkDestroyImageView(m_device, texture->rtv, nullptr);
     }
     m_textures.erase(handle);
   }
@@ -471,7 +476,7 @@ void VulkanDevice::destroy_backbuffer_views(VulkanSwapchain &sc) noexcept {
 
   for (const VkSemaphore semaphore : sc.release_semaphores)
     if (semaphore != VK_NULL_HANDLE)
-      vkDestroySemaphore(m_device, semaphore, nullptr);
+      m_vk.vkDestroySemaphore(m_device, semaphore, nullptr);
   sc.release_semaphores.clear();
 }
 
@@ -491,14 +496,14 @@ void VulkanDevice::release_swapchain(VulkanSwapchain &sc) noexcept {
   }
   destroy_backbuffer_views(sc);
   for (const VkSemaphore semaphore : sc.acquire_semaphores)
-    vkDestroySemaphore(m_device, semaphore, nullptr);
+    m_vk.vkDestroySemaphore(m_device, semaphore, nullptr);
   sc.acquire_semaphores.clear();
   if (sc.swapchain != VK_NULL_HANDLE) {
-    vkDestroySwapchainKHR(m_device, sc.swapchain, nullptr);
+    m_vk.vkDestroySwapchainKHR(m_device, sc.swapchain, nullptr);
     sc.swapchain = VK_NULL_HANDLE;
   }
   if (sc.surface != VK_NULL_HANDLE) {
-    vkDestroySurfaceKHR(m_instance, sc.surface, nullptr);
+    m_vki.vkDestroySurfaceKHR(m_instance, sc.surface, nullptr);
     sc.surface = VK_NULL_HANDLE;
   }
   sc.extent = {0, 0};
@@ -561,7 +566,7 @@ void VulkanDevice::unwind_timeline(const u64 value) noexcept {
 VkResult VulkanDevice::wait_timeline(const u64 value) noexcept {
   u64 reached = 0;
   VkResult result =
-      vkGetSemaphoreCounterValueKHR(m_device, m_timeline, &reached);
+      m_vk.vkGetSemaphoreCounterValueKHR(m_device, m_timeline, &reached);
   if (result != VK_SUCCESS || reached >= value)
     return result;
   VkSemaphoreWaitInfo wait{VK_STRUCTURE_TYPE_SEMAPHORE_WAIT_INFO};
@@ -569,7 +574,7 @@ VkResult VulkanDevice::wait_timeline(const u64 value) noexcept {
   wait.pSemaphores = &m_timeline;
   wait.pValues = &value;
   nx::fiber::run_blocking(
-      [&] { result = vkWaitSemaphoresKHR(m_device, &wait, UINT64_MAX); });
+      [&] { result = m_vk.vkWaitSemaphoresKHR(m_device, &wait, UINT64_MAX); });
   return result;
 }
 
@@ -582,9 +587,9 @@ VkCommandBuffer VulkanDevice::next_command_buffer(CommandSlot &slot) {
     pool_info.flags = VK_COMMAND_POOL_CREATE_TRANSIENT_BIT;
     pool_info.queueFamilyIndex =
         m_queue_families[nx::cast<usize>(gfx::queue_type::Graphics)];
-    if (NX_VK_DEVICE_CHECK(*this, vkCreateCommandPool(m_device, &pool_info,
-                                                      nullptr, &slot.pool)) !=
-        VK_SUCCESS)
+    if (NX_VK_DEVICE_CHECK(
+            *this, m_vk.vkCreateCommandPool(m_device, &pool_info, nullptr,
+                                            &slot.pool)) != VK_SUCCESS)
       return VK_NULL_HANDLE;
     set_object_name(vk_handle_value(slot.pool), VK_OBJECT_TYPE_COMMAND_POOL,
                     nx::format("frame {} command pool", m_frame_index));
@@ -596,8 +601,8 @@ VkCommandBuffer VulkanDevice::next_command_buffer(CommandSlot &slot) {
     alloc.level = VK_COMMAND_BUFFER_LEVEL_PRIMARY;
     alloc.commandBufferCount = 1;
     VkCommandBuffer cmd = VK_NULL_HANDLE;
-    if (NX_VK_DEVICE_CHECK(*this, vkAllocateCommandBuffers(m_device, &alloc,
-                                                           &cmd)) != VK_SUCCESS)
+    if (NX_VK_DEVICE_CHECK(*this, m_vk.vkAllocateCommandBuffers(
+                                      m_device, &alloc, &cmd)) != VK_SUCCESS)
       return VK_NULL_HANDLE;
     set_object_name(vk_handle_value(cmd), VK_OBJECT_TYPE_COMMAND_BUFFER,
                     nx::format("frame {} command buffer {}", m_frame_index,
@@ -608,7 +613,7 @@ VkCommandBuffer VulkanDevice::next_command_buffer(CommandSlot &slot) {
 
   VkCommandBufferBeginInfo begin{VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO};
   begin.flags = VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT;
-  if (NX_VK_DEVICE_CHECK(*this, vkBeginCommandBuffer(cmd, &begin)) !=
+  if (NX_VK_DEVICE_CHECK(*this, m_vk.vkBeginCommandBuffer(cmd, &begin)) !=
       VK_SUCCESS)
     return VK_NULL_HANDLE;
   ++slot.used;
@@ -624,8 +629,8 @@ VkCommandBuffer VulkanDevice::open_frame_slot(FrameContext &frame) {
     if (slot.used == 0)
       return true;
     slot.used = 0;
-    return NX_VK_DEVICE_CHECK(
-               *this, vkResetCommandPool(m_device, slot.pool, 0)) == VK_SUCCESS;
+    return NX_VK_DEVICE_CHECK(*this, m_vk.vkResetCommandPool(
+                                         m_device, slot.pool, 0)) == VK_SUCCESS;
   };
   if (!reset(frame.slot))
     return VK_NULL_HANDLE;
@@ -653,7 +658,7 @@ bool VulkanDevice::close_frame(
   m_frame_markers = nullptr;
   m_gpu_markers.frame_submitted(m_frame_index);
   if (frame.order.empty() || frame.order.back() == VK_NULL_HANDLE ||
-      NX_VK_DEVICE_CHECK(*this, vkEndCommandBuffer(frame.order.back())) !=
+      NX_VK_DEVICE_CHECK(*this, m_vk.vkEndCommandBuffer(frame.order.back())) !=
           VK_SUCCESS)
     return false;
   for (const VkCommandBuffer cmd : frame.order) {
@@ -683,7 +688,7 @@ VulkanDevice::split_frame(VulkanCommandContext &frame_context,
   m_gpu_profiler.end_open_zones(frame.slot.zones);
   if (m_frame_markers != nullptr)
     m_gpu_markers.end_open(*m_frame_markers, frame_context.m_cmd);
-  if (NX_VK_DEVICE_CHECK(*this, vkEndCommandBuffer(frame_context.m_cmd)) !=
+  if (NX_VK_DEVICE_CHECK(*this, m_vk.vkEndCommandBuffer(frame_context.m_cmd)) !=
       VK_SUCCESS) {
     frame.order.back() = VK_NULL_HANDLE;
     frame_context.m_cmd = VK_NULL_HANDLE;
@@ -742,7 +747,7 @@ void VulkanDevice::end_recording(VulkanCommandContext &recording) {
   if (recording.m_markers != nullptr)
     m_gpu_markers.end_open(*recording.m_markers, recording.m_cmd);
   FrameContext &frame = m_frames[m_frame_index];
-  if (NX_VK_DEVICE_CHECK(*this, vkEndCommandBuffer(recording.m_cmd)) ==
+  if (NX_VK_DEVICE_CHECK(*this, m_vk.vkEndCommandBuffer(recording.m_cmd)) ==
       VK_SUCCESS)
     frame.order[recording.m_position] = recording.m_cmd;
   {
@@ -762,7 +767,7 @@ bool VulkanDevice::open_frame(VulkanCommandContext &out_context) {
   }
 
   u64 completed = 0;
-  if (NX_VK_DEVICE_CHECK(*this, vkGetSemaphoreCounterValueKHR(
+  if (NX_VK_DEVICE_CHECK(*this, m_vk.vkGetSemaphoreCounterValueKHR(
                                     m_device, m_timeline, &completed)) !=
       VK_SUCCESS)
     return false;
@@ -830,8 +835,9 @@ gfx::acquire_result VulkanDevice::acquire(const gfx::swapchain_handle handle) {
     NX_PROFILE_ZONE_COLOR("vk::acquire", 0x604040);
     const VkSemaphore semaphore = sc->acquire_semaphores[m_frame_index];
     const auto acquire_image = [&](const u64 timeout) {
-      return vkAcquireNextImageKHR(m_device, sc->swapchain, timeout, semaphore,
-                                   VK_NULL_HANDLE, &sc->image_index);
+      return m_vk.vkAcquireNextImageKHR(m_device, sc->swapchain, timeout,
+                                        semaphore, VK_NULL_HANDLE,
+                                        &sc->image_index);
     };
     acquired = acquire_image(0);
     if (acquired == VK_NOT_READY || acquired == VK_TIMEOUT)
@@ -856,7 +862,7 @@ gfx::acquire_result VulkanDevice::acquire(const gfx::swapchain_handle handle) {
 
   const bool suboptimal =
       acquired == VK_SUBOPTIMAL_KHR &&
-      surface_resized(m_physical_device, sc->surface, sc->extent);
+      surface_resized(m_vki, m_physical_device, sc->surface, sc->extent);
   return suboptimal ? gfx::acquire_result::Suboptimal
                     : gfx::acquire_result::Success;
 }
@@ -924,9 +930,9 @@ bool VulkanDevice::submit_without_present() {
     const nx::scoped_lock<nx::mutex> held(
         queue_lock(gfx::queue_type::Graphics));
     submitted = NX_VK_DEVICE_CHECK(
-        *this,
-        vkQueueSubmit2KHR(m_queues[nx::cast<usize>(gfx::queue_type::Graphics)],
-                          1, &submit, VK_NULL_HANDLE));
+        *this, m_vk.vkQueueSubmit2KHR(
+                   m_queues[nx::cast<usize>(gfx::queue_type::Graphics)], 1,
+                   &submit, VK_NULL_HANDLE));
   }
   if (submitted != VK_SUCCESS) {
     unwind_timeline(frame.timeline_value);
@@ -971,7 +977,7 @@ void VulkanDevice::finish_backbuffer(VulkanSwapchain &sc,
     VkDependencyInfo dependency{VK_STRUCTURE_TYPE_DEPENDENCY_INFO};
     dependency.imageMemoryBarrierCount = 1;
     dependency.pImageMemoryBarriers = &barrier;
-    vkCmdPipelineBarrier2KHR(cmd, &dependency);
+    m_vk.vkCmdPipelineBarrier2KHR(cmd, &dependency);
 
     VkImageMemoryBarrier2 release = barrier;
     release.srcStageMask = VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT;
@@ -983,7 +989,7 @@ void VulkanDevice::finish_backbuffer(VulkanSwapchain &sc,
         m_queue_families[nx::cast<usize>(gfx::queue_type::Graphics)];
     release.dstQueueFamilyIndex = VK_QUEUE_FAMILY_EXTERNAL;
     dependency.pImageMemoryBarriers = &release;
-    vkCmdPipelineBarrier2KHR(cmd, &dependency);
+    m_vk.vkCmdPipelineBarrier2KHR(cmd, &dependency);
     image->state = gfx::resource_state::General;
     return;
   }
@@ -1007,7 +1013,7 @@ void VulkanDevice::finish_backbuffer(VulkanSwapchain &sc,
   VkDependencyInfo dependency{VK_STRUCTURE_TYPE_DEPENDENCY_INFO};
   dependency.imageMemoryBarrierCount = 1;
   dependency.pImageMemoryBarriers = &barrier;
-  vkCmdPipelineBarrier2KHR(cmd, &dependency);
+  m_vk.vkCmdPipelineBarrier2KHR(cmd, &dependency);
   image->state = gfx::resource_state::Present;
 }
 
@@ -1097,9 +1103,9 @@ bool VulkanDevice::end_frame() {
     const nx::scoped_lock<nx::mutex> held(
         queue_lock(gfx::queue_type::Graphics));
     submitted = NX_VK_DEVICE_CHECK(
-        *this,
-        vkQueueSubmit2KHR(m_queues[nx::cast<usize>(gfx::queue_type::Graphics)],
-                          1, &submit, VK_NULL_HANDLE));
+        *this, m_vk.vkQueueSubmit2KHR(
+                   m_queues[nx::cast<usize>(gfx::queue_type::Graphics)], 1,
+                   &submit, VK_NULL_HANDLE));
   }
   if (submitted != VK_SUCCESS) {
     unwind_timeline(frame.timeline_value);
@@ -1136,7 +1142,7 @@ bool VulkanDevice::end_frame() {
       nx::fiber::run_blocking([&] {
         const nx::scoped_lock<nx::mutex> held(
             queue_lock(gfx::queue_type::Graphics));
-        (void)vkQueuePresentKHR(
+        (void)m_vk.vkQueuePresentKHR(
             m_queues[nx::cast<usize>(gfx::queue_type::Graphics)], &present);
       });
     }
@@ -1146,7 +1152,8 @@ bool VulkanDevice::end_frame() {
       if (result == VK_ERROR_OUT_OF_DATE_KHR)
         sc.stale = true;
       else if (result == VK_SUBOPTIMAL_KHR)
-        sc.stale = surface_resized(m_physical_device, sc.surface, sc.extent);
+        sc.stale =
+            surface_resized(m_vki, m_physical_device, sc.surface, sc.extent);
       else if (result != VK_SUCCESS) {
         NX_VK_DEVICE_CHECK(*this, result);
         sc.stale = true;
@@ -1197,7 +1204,7 @@ bool VulkanDevice::create_composed_swapchain(VulkanSwapchain &sc,
   VkPhysicalDeviceProperties2 props{
       VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_PROPERTIES_2};
   props.pNext = &id;
-  vkGetPhysicalDeviceProperties2(m_physical_device, &props);
+  m_vki.vkGetPhysicalDeviceProperties2(m_physical_device, &props);
   if (id.deviceLUIDValid != VK_TRUE)
     return false;
 
@@ -1217,14 +1224,16 @@ bool VulkanDevice::create_composed_swapchain(VulkanSwapchain &sc,
     type.semaphoreType = VK_SEMAPHORE_TYPE_TIMELINE;
     VkSemaphoreCreateInfo info{VK_STRUCTURE_TYPE_SEMAPHORE_CREATE_INFO};
     info.pNext = &type;
-    bool ok = vkCreateSemaphore(m_device, &info, nullptr, &out) == VK_SUCCESS;
+    bool ok =
+        m_vk.vkCreateSemaphore(m_device, &info, nullptr, &out) == VK_SUCCESS;
     if (ok) {
       VkImportSemaphoreWin32HandleInfoKHR import{
           VK_STRUCTURE_TYPE_IMPORT_SEMAPHORE_WIN32_HANDLE_INFO_KHR};
       import.semaphore = out;
       import.handleType = VK_EXTERNAL_SEMAPHORE_HANDLE_TYPE_D3D12_FENCE_BIT;
       import.handle = handle;
-      ok = vkImportSemaphoreWin32HandleKHR(m_device, &import) == VK_SUCCESS;
+      ok =
+          m_vk.vkImportSemaphoreWin32HandleKHR(m_device, &import) == VK_SUCCESS;
     }
     CloseHandle(handle);
     if (ok)
@@ -1244,7 +1253,7 @@ bool VulkanDevice::create_composed_swapchain(VulkanSwapchain &sc,
 
   // The surface was only asked what it could composite; DirectComposition
   // owns the window's content from here.
-  vkDestroySurfaceKHR(m_instance, sc.surface, nullptr);
+  m_vki.vkDestroySurfaceKHR(m_instance, sc.surface, nullptr);
   sc.surface = VK_NULL_HANDLE;
   sc.extent = {desc.width, desc.height};
   sc.alpha = gfx::surface_alpha::Premultiplied;
@@ -1295,22 +1304,22 @@ bool VulkanDevice::import_composed_images(VulkanSwapchain &sc, const u32 width,
     const auto give_up = [&] {
       CloseHandle(handle);
       if (view != VK_NULL_HANDLE)
-        vkDestroyImageView(m_device, view, nullptr);
+        m_vk.vkDestroyImageView(m_device, view, nullptr);
       if (image != VK_NULL_HANDLE)
-        vkDestroyImage(m_device, image, nullptr);
+        m_vk.vkDestroyImage(m_device, image, nullptr);
       if (memory != VK_NULL_HANDLE)
-        vkFreeMemory(m_device, memory, nullptr);
+        m_vk.vkFreeMemory(m_device, memory, nullptr);
       return false;
     };
-    if (vkCreateImage(m_device, &info, nullptr, &image) != VK_SUCCESS)
+    if (m_vk.vkCreateImage(m_device, &info, nullptr, &image) != VK_SUCCESS)
       return give_up();
 
     VkMemoryRequirements requirements{};
-    vkGetImageMemoryRequirements(m_device, image, &requirements);
+    m_vk.vkGetImageMemoryRequirements(m_device, image, &requirements);
     VkMemoryWin32HandlePropertiesKHR handle_props{
         VK_STRUCTURE_TYPE_MEMORY_WIN32_HANDLE_PROPERTIES_KHR};
-    if (vkGetMemoryWin32HandlePropertiesKHR(m_device, handle_type, handle,
-                                            &handle_props) != VK_SUCCESS)
+    if (m_vk.vkGetMemoryWin32HandlePropertiesKHR(m_device, handle_type, handle,
+                                                 &handle_props) != VK_SUCCESS)
       return give_up();
     const u32 types = requirements.memoryTypeBits & handle_props.memoryTypeBits;
     if (types == 0)
@@ -1331,8 +1340,9 @@ bool VulkanDevice::import_composed_images(VulkanSwapchain &sc, const u32 width,
     allocate.pNext = &import;
     allocate.allocationSize = requirements.size;
     allocate.memoryTypeIndex = type_index;
-    if (vkAllocateMemory(m_device, &allocate, nullptr, &memory) != VK_SUCCESS ||
-        vkBindImageMemory(m_device, image, memory, 0) != VK_SUCCESS)
+    if (m_vk.vkAllocateMemory(m_device, &allocate, nullptr, &memory) !=
+            VK_SUCCESS ||
+        m_vk.vkBindImageMemory(m_device, image, memory, 0) != VK_SUCCESS)
       return give_up();
 
     VkImageViewCreateInfo view_info{VK_STRUCTURE_TYPE_IMAGE_VIEW_CREATE_INFO};
@@ -1340,7 +1350,8 @@ bool VulkanDevice::import_composed_images(VulkanSwapchain &sc, const u32 width,
     view_info.viewType = VK_IMAGE_VIEW_TYPE_2D;
     view_info.format = format;
     view_info.subresourceRange = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 1, 0, 1};
-    if (vkCreateImageView(m_device, &view_info, nullptr, &view) != VK_SUCCESS)
+    if (m_vk.vkCreateImageView(m_device, &view_info, nullptr, &view) !=
+        VK_SUCCESS)
       return give_up();
     // Importing an NT handle leaves it open; the allocation keeps its own
     // reference.
@@ -1368,14 +1379,14 @@ bool VulkanDevice::import_composed_images(VulkanSwapchain &sc, const u32 width,
 void VulkanDevice::release_composed_images(VulkanSwapchain &sc) noexcept {
   for (const gfx::texture_handle handle : sc.backbuffers) {
     if (const VulkanTexture *texture = m_textures.try_get(handle)) {
-      vkDestroyImageView(m_device, texture->rtv, nullptr);
-      vkDestroyImage(m_device, texture->image, nullptr);
+      m_vk.vkDestroyImageView(m_device, texture->rtv, nullptr);
+      m_vk.vkDestroyImage(m_device, texture->image, nullptr);
     }
     m_textures.erase(handle);
   }
   sc.backbuffers.clear();
   for (const VkDeviceMemory memory : sc.composed_memory)
-    vkFreeMemory(m_device, memory, nullptr);
+    m_vk.vkFreeMemory(m_device, memory, nullptr);
   sc.composed_memory.clear();
   sc.composed_serials.clear();
 }
@@ -1388,7 +1399,7 @@ void VulkanDevice::release_composition(VulkanSwapchain &sc) noexcept {
   for (VkSemaphore *const semaphore :
        {&sc.composed_rendered, &sc.composed_copied}) {
     if (*semaphore != VK_NULL_HANDLE)
-      vkDestroySemaphore(m_device, *semaphore, nullptr);
+      m_vk.vkDestroySemaphore(m_device, *semaphore, nullptr);
     *semaphore = VK_NULL_HANDLE;
   }
   sc.composition.reset();
@@ -1416,7 +1427,7 @@ void VulkanDevice::acquire_composed_image(VulkanSwapchain &sc,
   VkDependencyInfo dependency{VK_STRUCTURE_TYPE_DEPENDENCY_INFO};
   dependency.imageMemoryBarrierCount = 1;
   dependency.pImageMemoryBarriers = &barrier;
-  vkCmdPipelineBarrier2KHR(cmd, &dependency);
+  m_vk.vkCmdPipelineBarrier2KHR(cmd, &dependency);
   // The frame redraws the whole image, so its old contents may go.
   image->state = gfx::resource_state::Undefined;
 }

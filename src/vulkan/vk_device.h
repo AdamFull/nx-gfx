@@ -436,11 +436,11 @@ public:
   VulkanDevice() = default;
   ~VulkanDevice();
 
-  [[nodiscard]] static DeviceRoutes
+  [[nodiscard]] DeviceRoutes
   probe_routes(gfx::route_flags disabled, gfx::route_flags enabled,
                VkPhysicalDevice candidate,
                const VkPhysicalDeviceProperties &props,
-               u32 instance_api_version);
+               u32 instance_api_version) const;
 
   VulkanDevice(const VulkanDevice &) = delete;
   VulkanDevice &operator=(const VulkanDevice &) = delete;
@@ -722,6 +722,11 @@ public:
   }
 
   [[nodiscard]] VkDevice vk_device() const noexcept { return m_device; }
+  /// The device's entry points and its instance's, loaded through its own
+  /// layers and driver. Every call the device makes goes through these:
+  /// volk's globals follow whichever device was made last.
+  [[nodiscard]] const VolkDeviceTable &vk() const noexcept { return m_vk; }
+  [[nodiscard]] const VolkInstanceTable &vki() const noexcept { return m_vki; }
   /// Passes record through dynamic rendering, or through render passes.
   [[nodiscard]] bool dynamic_rendering() const noexcept {
     return m_routes.dynamic_rendering;
@@ -908,6 +913,10 @@ private:
   [[nodiscard]] u32 alloc_rw_slot() noexcept;
   void free_rw_slot(u32 slot) noexcept;
 
+  /// The system loader's or a custom driver's, as the device was made with.
+  PFN_vkGetInstanceProcAddr m_get_instance_proc_addr = nullptr;
+  VolkInstanceTable m_vki{};
+  VolkDeviceTable m_vk{};
   VkInstance m_instance = VK_NULL_HANDLE;
   u32 m_instance_api_version = VK_API_VERSION_1_0;
   VkDebugUtilsMessengerEXT m_messenger = VK_NULL_HANDLE;

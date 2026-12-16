@@ -224,11 +224,11 @@ void VulkanAftermath::shader(const void *const code, const usize size,
 
 void VulkanAftermath::checkpoint(const VkCommandBuffer cmd,
                                  const u64 label) noexcept {
-  if (!m_checkpoints || vkCmdSetCheckpointNV == nullptr)
+  if (!m_checkpoints || m_vk->vkCmdSetCheckpointNV == nullptr)
     return;
   // The marker is the label's number, not a pointer: the dump keeps only it,
   // and on_resolve_marker names it.
-  vkCmdSetCheckpointNV(
+  m_vk->vkCmdSetCheckpointNV(
       cmd, reinterpret_cast<const void *>(static_cast<uintptr_t>(label)));
 }
 

@@ -73,9 +73,9 @@ bool VulkanDevice::create_bindless_heap() {
       VK_DESCRIPTOR_SET_LAYOUT_CREATE_UPDATE_AFTER_BIND_POOL_BIT;
   layout_info.bindingCount = 4;
   layout_info.pBindings = bindings;
-  NX_VK_DEVICE_TRY(*this,
-                   vkCreateDescriptorSetLayout(m_device, &layout_info, nullptr,
-                                               &m_bindless.layout));
+  NX_VK_DEVICE_TRY(
+      *this, m_vk.vkCreateDescriptorSetLayout(m_device, &layout_info, nullptr,
+                                              &m_bindless.layout));
   set_object_name(vk_handle_value(m_bindless.layout),
                   VK_OBJECT_TYPE_DESCRIPTOR_SET_LAYOUT,
                   "bindless descriptor layout");
@@ -93,8 +93,8 @@ bool VulkanDevice::create_bindless_heap() {
   pool_info.maxSets = 1;
   pool_info.poolSizeCount = 4;
   pool_info.pPoolSizes = pool_sizes;
-  NX_VK_DEVICE_TRY(*this, vkCreateDescriptorPool(m_device, &pool_info, nullptr,
-                                                 &m_bindless.pool));
+  NX_VK_DEVICE_TRY(*this, m_vk.vkCreateDescriptorPool(
+                              m_device, &pool_info, nullptr, &m_bindless.pool));
   set_object_name(vk_handle_value(m_bindless.pool),
                   VK_OBJECT_TYPE_DESCRIPTOR_POOL, "bindless descriptor pool");
 
@@ -103,8 +103,8 @@ bool VulkanDevice::create_bindless_heap() {
   alloc.descriptorPool = m_bindless.pool;
   alloc.descriptorSetCount = 1;
   alloc.pSetLayouts = &m_bindless.layout;
-  NX_VK_DEVICE_TRY(*this,
-                   vkAllocateDescriptorSets(m_device, &alloc, &m_bindless.set));
+  NX_VK_DEVICE_TRY(
+      *this, m_vk.vkAllocateDescriptorSets(m_device, &alloc, &m_bindless.set));
   set_object_name(vk_handle_value(m_bindless.set),
                   VK_OBJECT_TYPE_DESCRIPTOR_SET, "bindless set");
   if (!create_bindless_globals())
@@ -121,8 +121,9 @@ bool VulkanDevice::create_bindless_heap() {
   pipeline_layout.pSetLayouts = &m_bindless.layout;
   pipeline_layout.pushConstantRangeCount = 1;
   pipeline_layout.pPushConstantRanges = &push_range;
-  NX_VK_DEVICE_TRY(*this, vkCreatePipelineLayout(m_device, &pipeline_layout,
-                                                 nullptr, &m_pipeline_layout));
+  NX_VK_DEVICE_TRY(*this,
+                   m_vk.vkCreatePipelineLayout(m_device, &pipeline_layout,
+                                               nullptr, &m_pipeline_layout));
   set_object_name(vk_handle_value(m_pipeline_layout),
                   VK_OBJECT_TYPE_PIPELINE_LAYOUT, "bindless pipeline layout");
 
@@ -157,7 +158,7 @@ bool VulkanDevice::create_descriptor_heap_buffer(DescriptorHeapBuffer &heap,
   VkBufferDeviceAddressInfo address_info{
       VK_STRUCTURE_TYPE_BUFFER_DEVICE_ADDRESS_INFO};
   address_info.buffer = heap.buffer;
-  heap.address = vkGetBufferDeviceAddressKHR(m_device, &address_info);
+  heap.address = m_vk.vkGetBufferDeviceAddressKHR(m_device, &address_info);
   heap.data = static_cast<u8 *>(allocation.pMappedData);
   return heap.data != nullptr;
 }
@@ -168,12 +169,12 @@ bool VulkanDevice::create_descriptor_heaps() {
   VkPhysicalDeviceProperties2 props2{
       VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_PROPERTIES_2};
   props2.pNext = &props;
-  vkGetPhysicalDeviceProperties2(m_physical_device, &props2);
+  m_vki.vkGetPhysicalDeviceProperties2(m_physical_device, &props2);
 
   const VkDeviceSize image_size =
-      nx::max(vkGetPhysicalDeviceDescriptorSizeEXT(
+      nx::max(m_vki.vkGetPhysicalDeviceDescriptorSizeEXT(
                   m_physical_device, VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE),
-              vkGetPhysicalDeviceDescriptorSizeEXT(
+              m_vki.vkGetPhysicalDeviceDescriptorSizeEXT(
                   m_physical_device, VK_DESCRIPTOR_TYPE_STORAGE_IMAGE));
   m_bindless.image_stride =
       align_up(nx::max(image_size, props.imageDescriptorSize),
@@ -181,7 +182,7 @@ bool VulkanDevice::create_descriptor_heaps() {
   m_bindless.sampler_stride =
       align_up(props.samplerDescriptorSize, props.samplerDescriptorAlignment);
   const VkDeviceSize buffer_size =
-      nx::max(vkGetPhysicalDeviceDescriptorSizeEXT(
+      nx::max(m_vki.vkGetPhysicalDeviceDescriptorSizeEXT(
                   m_physical_device, VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER),
               props.bufferDescriptorSize);
 
@@ -272,8 +273,8 @@ void VulkanDevice::bind_bindless(const VkCommandBuffer cmd) const noexcept {
   if (!m_routes.descriptor_heap) {
     for (const VkPipelineBindPoint point :
          {VK_PIPELINE_BIND_POINT_GRAPHICS, VK_PIPELINE_BIND_POINT_COMPUTE})
-      vkCmdBindDescriptorSets(cmd, point, m_pipeline_layout, BINDLESS_SET, 1,
-                              &m_bindless.set, 0, nullptr);
+      m_vk.vkCmdBindDescriptorSets(cmd, point, m_pipeline_layout, BINDLESS_SET,
+                                   1, &m_bindless.set, 0, nullptr);
     return;
   }
   const auto bind_info = [](const DescriptorHeapBuffer &heap) {
@@ -285,8 +286,8 @@ void VulkanDevice::bind_bindless(const VkCommandBuffer cmd) const noexcept {
   };
   const VkBindHeapInfoEXT resources = bind_info(m_bindless.resources);
   const VkBindHeapInfoEXT samplers = bind_info(m_bindless.samplers);
-  vkCmdBindResourceHeapEXT(cmd, &resources);
-  vkCmdBindSamplerHeapEXT(cmd, &samplers);
+  m_vk.vkCmdBindResourceHeapEXT(cmd, &resources);
+  m_vk.vkCmdBindSamplerHeapEXT(cmd, &samplers);
 }
 
 bool VulkanDevice::create_bindless_globals() {
@@ -314,7 +315,7 @@ bool VulkanDevice::create_bindless_globals() {
       VK_STRUCTURE_TYPE_BUFFER_DEVICE_ADDRESS_INFO};
   address_info.buffer = m_bindless.globals;
   const u64 globals_address =
-      vkGetBufferDeviceAddressKHR(m_device, &address_info);
+      m_vk.vkGetBufferDeviceAddressKHR(m_device, &address_info);
   const u64 null_address = globals_address + NULL_PAGE_OFFSET;
   auto *bytes = static_cast<u8 *>(allocation.pMappedData);
   std::memset(bytes, 0, nx::cast<usize>(info.size));
@@ -333,8 +334,8 @@ bool VulkanDevice::create_bindless_globals() {
     const VkHostAddressRangeEXT target{
         heap.data + m_bindless.globals_offset,
         nx::cast<usize>(heap.reserved_offset - m_bindless.globals_offset)};
-    NX_VK_DEVICE_TRY(
-        *this, vkWriteResourceDescriptorsEXT(m_device, 1, &resource, &target));
+    NX_VK_DEVICE_TRY(*this, m_vk.vkWriteResourceDescriptorsEXT(
+                                m_device, 1, &resource, &target));
     NX_VK_DEVICE_TRY(*this, vmaFlushAllocation(m_allocator, heap.allocation,
                                                m_bindless.globals_offset,
                                                target.size));
@@ -348,19 +349,19 @@ bool VulkanDevice::create_bindless_globals() {
   write.descriptorCount = 1;
   write.descriptorType = VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER;
   write.pBufferInfo = &buffer;
-  vkUpdateDescriptorSets(m_device, 1, &write, 0, nullptr);
+  m_vk.vkUpdateDescriptorSets(m_device, 1, &write, 0, nullptr);
   return true;
 }
 
 void VulkanDevice::destroy_bindless() noexcept {
   if (m_pipeline_layout != VK_NULL_HANDLE) {
-    vkDestroyPipelineLayout(m_device, m_pipeline_layout, nullptr);
+    m_vk.vkDestroyPipelineLayout(m_device, m_pipeline_layout, nullptr);
     m_pipeline_layout = VK_NULL_HANDLE;
   }
   if (m_bindless.layout != VK_NULL_HANDLE)
-    vkDestroyDescriptorSetLayout(m_device, m_bindless.layout, nullptr);
+    m_vk.vkDestroyDescriptorSetLayout(m_device, m_bindless.layout, nullptr);
   if (m_bindless.pool != VK_NULL_HANDLE)
-    vkDestroyDescriptorPool(m_device, m_bindless.pool, nullptr);
+    m_vk.vkDestroyDescriptorPool(m_device, m_bindless.pool, nullptr);
   for (DescriptorHeapBuffer *const heap :
        {&m_bindless.resources, &m_bindless.samplers})
     if (heap->buffer != VK_NULL_HANDLE)
@@ -417,7 +418,7 @@ void VulkanDevice::write_texture_descriptor(
   write.descriptorType = VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE;
   write.pImageInfo = &image;
   const nx::scoped_lock<nx::mutex> held(m_bindless_lock);
-  vkUpdateDescriptorSets(m_device, 1, &write, 0, nullptr);
+  m_vk.vkUpdateDescriptorSets(m_device, 1, &write, 0, nullptr);
 }
 
 void VulkanDevice::write_rw_texture_descriptor(const u32 index,
@@ -451,7 +452,7 @@ void VulkanDevice::write_rw_texture_descriptor(const u32 index,
   write.descriptorType = VK_DESCRIPTOR_TYPE_STORAGE_IMAGE;
   write.pImageInfo = &image;
   const nx::scoped_lock<nx::mutex> held(m_bindless_lock);
-  vkUpdateDescriptorSets(m_device, 1, &write, 0, nullptr);
+  m_vk.vkUpdateDescriptorSets(m_device, 1, &write, 0, nullptr);
 }
 
 void VulkanDevice::write_heap_descriptor(
@@ -462,9 +463,9 @@ void VulkanDevice::write_heap_descriptor(
                                      nx::cast<usize>(m_bindless.image_stride)};
   // Each slot is its own bytes, but the allocation is flushed as one.
   const nx::scoped_lock<nx::mutex> held(m_bindless_lock);
-  if (NX_VK_DEVICE_CHECK(*this,
-                         vkWriteResourceDescriptorsEXT(m_device, 1, &resource,
-                                                       &target)) == VK_SUCCESS)
+  if (NX_VK_DEVICE_CHECK(*this, m_vk.vkWriteResourceDescriptorsEXT(
+                                    m_device, 1, &resource, &target)) ==
+      VK_SUCCESS)
     (void)vmaFlushAllocation(m_allocator, heap.allocation, offset, target.size);
 }
 
@@ -482,8 +483,8 @@ void VulkanDevice::write_sampler_descriptor(
     const VkHostAddressRangeEXT target{
         heap.data + offset, nx::cast<usize>(m_bindless.sampler_stride)};
     const nx::scoped_lock<nx::mutex> held(m_bindless_lock);
-    if (NX_VK_DEVICE_CHECK(
-            *this, vkWriteSamplerDescriptorsEXT(m_device, 1, &info, &target)) ==
+    if (NX_VK_DEVICE_CHECK(*this, m_vk.vkWriteSamplerDescriptorsEXT(
+                                      m_device, 1, &info, &target)) ==
         VK_SUCCESS)
       (void)vmaFlushAllocation(m_allocator, heap.allocation, offset,
                                target.size);
@@ -501,7 +502,7 @@ void VulkanDevice::write_sampler_descriptor(
   write.descriptorType = VK_DESCRIPTOR_TYPE_SAMPLER;
   write.pImageInfo = &image;
   const nx::scoped_lock<nx::mutex> held(m_bindless_lock);
-  vkUpdateDescriptorSets(m_device, 1, &write, 0, nullptr);
+  m_vk.vkUpdateDescriptorSets(m_device, 1, &write, 0, nullptr);
 }
 
 u32 VulkanDevice::alloc_rw_slot() noexcept {

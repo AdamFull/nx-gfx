@@ -17,6 +17,7 @@ add_executable(nx_gfx_tests
         test_pipeline_compiler.cpp
         test_ray.cpp
         test_spirv.cpp
+        test_two_devices.cpp
         test_wrap.cpp
         validation_errors.h)
 target_include_directories(nx_gfx_tests PRIVATE "${NX_GFX_ROOT}")

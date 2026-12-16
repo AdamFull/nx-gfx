@@ -126,11 +126,13 @@ void VulkanGpuCrashReporter::choose_tools(const u32 vendor_id) noexcept {
     (void)m_aftermath.start(m_application);
 }
 
-void VulkanGpuCrashReporter::attach(const VkDevice device,
+void VulkanGpuCrashReporter::attach(const VolkDeviceTable &vk,
+                                    const VkDevice device,
                                     const nx::string_view device_name,
                                     const VulkanFaultRoute route,
                                     const bool vendor_binary,
                                     const bool address_tracking) {
+  m_vk = &vk;
   m_device = device;
   m_device_name = device_name;
   m_route = route;
@@ -283,10 +285,11 @@ void VulkanGpuCrashReporter::report_device_lost(const char *const call,
 }
 
 void VulkanGpuCrashReporter::collect_khr(gfx::gpu_crash_report &out) {
-  if (vkGetDeviceFaultReportsKHR == nullptr)
+  if (m_vk->vkGetDeviceFaultReportsKHR == nullptr)
     return;
   u32 count = 0;
-  VkResult result = vkGetDeviceFaultReportsKHR(m_device, 0, &count, nullptr);
+  VkResult result =
+      m_vk->vkGetDeviceFaultReportsKHR(m_device, 0, &count, nullptr);
   if (result != VK_SUCCESS && result != VK_INCOMPLETE) {
     out.description.append(
         nx::format("; vkGetDeviceFaultReportsKHR failed with {}",
@@ -298,7 +301,8 @@ void VulkanGpuCrashReporter::collect_khr(gfx::gpu_crash_report &out) {
   for (VkDeviceFaultInfoKHR &fault : faults)
     fault.sType = VK_STRUCTURE_TYPE_DEVICE_FAULT_INFO_KHR;
   if (count != 0) {
-    result = vkGetDeviceFaultReportsKHR(m_device, 0, &count, faults.data());
+    result =
+        m_vk->vkGetDeviceFaultReportsKHR(m_device, 0, &count, faults.data());
     if (result != VK_SUCCESS && result != VK_INCOMPLETE) {
       out.description.append(
           nx::format("; vkGetDeviceFaultReportsKHR failed with {}",
@@ -318,26 +322,26 @@ void VulkanGpuCrashReporter::collect_khr(gfx::gpu_crash_report &out) {
       append_vendor(out, fault.vendorInfo);
   }
 
-  if (!m_vendor_binary || vkGetDeviceFaultDebugInfoKHR == nullptr)
+  if (!m_vendor_binary || m_vk->vkGetDeviceFaultDebugInfoKHR == nullptr)
     return;
   VkDeviceFaultDebugInfoKHR debug{
       VK_STRUCTURE_TYPE_DEVICE_FAULT_DEBUG_INFO_KHR};
-  result = vkGetDeviceFaultDebugInfoKHR(m_device, &debug);
+  result = m_vk->vkGetDeviceFaultDebugInfoKHR(m_device, &debug);
   if (result != VK_SUCCESS || debug.vendorBinarySize == 0 ||
       debug.vendorBinarySize > nx::crash::ATTACHMENT_SIZE_CAPACITY)
     return;
   out.vendor_binary = nx::blob<u8>(debug.vendorBinarySize);
   debug.pVendorBinaryData = out.vendor_binary.data();
-  result = vkGetDeviceFaultDebugInfoKHR(m_device, &debug);
+  result = m_vk->vkGetDeviceFaultDebugInfoKHR(m_device, &debug);
   if (result != VK_SUCCESS)
     out.vendor_binary = {};
 }
 
 void VulkanGpuCrashReporter::collect_ext(gfx::gpu_crash_report &out) {
-  if (vkGetDeviceFaultInfoEXT == nullptr)
+  if (m_vk->vkGetDeviceFaultInfoEXT == nullptr)
     return;
   VkDeviceFaultCountsEXT counts{VK_STRUCTURE_TYPE_DEVICE_FAULT_COUNTS_EXT};
-  VkResult result = vkGetDeviceFaultInfoEXT(m_device, &counts, nullptr);
+  VkResult result = m_vk->vkGetDeviceFaultInfoEXT(m_device, &counts, nullptr);
   if (result != VK_SUCCESS && result != VK_INCOMPLETE) {
     out.description.append(nx::format(
         "; vkGetDeviceFaultInfoEXT failed with {}", vk_result_string(result)));
@@ -359,7 +363,7 @@ void VulkanGpuCrashReporter::collect_ext(gfx::gpu_crash_report &out) {
   info.pAddressInfos = addresses.data();
   info.pVendorInfos = vendors.data();
   info.pVendorBinaryData = out.vendor_binary.data();
-  result = vkGetDeviceFaultInfoEXT(m_device, &counts, &info);
+  result = m_vk->vkGetDeviceFaultInfoEXT(m_device, &counts, &info);
   if (result != VK_SUCCESS && result != VK_INCOMPLETE) {
     out.description.append(nx::format(
         "; vkGetDeviceFaultInfoEXT failed with {}", vk_result_string(result)));

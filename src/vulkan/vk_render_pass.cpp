@@ -4,17 +4,18 @@
 
 namespace nx::gfx::detail {
 
-void VulkanRenderPasses::init(VkDevice device,
+void VulkanRenderPasses::init(const VolkDeviceTable &vk, const VkDevice device,
                               const bool store_op_none) noexcept {
+  m_vk = &vk;
   m_device = device;
   m_store_op_none = store_op_none;
 }
 
 void VulkanRenderPasses::shutdown() noexcept {
   for (const auto &[key, framebuffer] : m_framebuffers)
-    vkDestroyFramebuffer(m_device, framebuffer, nullptr);
+    m_vk->vkDestroyFramebuffer(m_device, framebuffer, nullptr);
   for (const auto &[key, pass] : m_passes)
-    vkDestroyRenderPass(m_device, pass, nullptr);
+    m_vk->vkDestroyRenderPass(m_device, pass, nullptr);
   m_framebuffers.clear();
   m_passes.clear();
   m_device = VK_NULL_HANDLE;
@@ -33,7 +34,7 @@ VkRenderPass VulkanRenderPasses::pass(const RenderPassKey &key) {
   const nx::scoped_lock<nx::mutex> held(m_lock);
   for (const auto &[have, pass] : m_passes) {
     if (have == key) {
-      vkDestroyRenderPass(m_device, made, nullptr);
+      m_vk->vkDestroyRenderPass(m_device, made, nullptr);
       return pass;
     }
   }
@@ -54,7 +55,7 @@ VkFramebuffer VulkanRenderPasses::framebuffer(const FramebufferKey &key) {
   const nx::scoped_lock<nx::mutex> held(m_lock);
   for (const auto &[have, framebuffer] : m_framebuffers) {
     if (have == key) {
-      vkDestroyFramebuffer(m_device, made, nullptr);
+      m_vk->vkDestroyFramebuffer(m_device, made, nullptr);
       return framebuffer;
     }
   }
@@ -139,7 +140,7 @@ VkRenderPass VulkanRenderPasses::make_pass(const RenderPassKey &key) const {
 
   VkRenderPass pass = VK_NULL_HANDLE;
   if (const VkResult result =
-          vkCreateRenderPass(m_device, &info, nullptr, &pass);
+          m_vk->vkCreateRenderPass(m_device, &info, nullptr, &pass);
       result != VK_SUCCESS) {
     nx::loge(nx::log::rhi, "vkCreateRenderPass failed ({})",
              vk_result_string(result));
@@ -178,7 +179,7 @@ VulkanRenderPasses::make_framebuffer(const FramebufferKey &key) const {
 
   VkFramebuffer framebuffer = VK_NULL_HANDLE;
   if (const VkResult result =
-          vkCreateFramebuffer(m_device, &info, nullptr, &framebuffer);
+          m_vk->vkCreateFramebuffer(m_device, &info, nullptr, &framebuffer);
       result != VK_SUCCESS) {
     nx::loge(nx::log::rhi, "vkCreateFramebuffer failed ({})",
              vk_result_string(result));

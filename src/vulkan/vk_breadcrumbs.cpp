@@ -46,8 +46,10 @@ nx::string VulkanPassLabels::name(const u64 id) const {
   return m_names[id - 1];
 }
 
-bool VulkanBreadcrumbs::init(const VmaAllocator allocator) {
-  if (vkCmdWriteBufferMarkerAMD == nullptr)
+bool VulkanBreadcrumbs::init(const VolkDeviceTable &vk,
+                             const VmaAllocator allocator) {
+  m_vk = &vk;
+  if (m_vk->vkCmdWriteBufferMarkerAMD == nullptr)
     return false;
   VkBufferCreateInfo info{VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO};
   info.size = u64{ENTRIES} * 2u * sizeof(u32);
@@ -86,8 +88,9 @@ u32 VulkanBreadcrumbs::begin(const VkCommandBuffer cmd,
     number = m_next.fetch_add(1, std::memory_order_relaxed) & NUMBER_MASK;
   const u32 mark = number << LABEL_BITS |
                    (label <= LABEL_MASK ? static_cast<u32>(label) : 0u);
-  vkCmdWriteBufferMarkerAMD(cmd, VK_PIPELINE_STAGE_TOP_OF_PIPE_BIT, m_buffer,
-                            u64{number % ENTRIES} * 2u * sizeof(u32), mark);
+  m_vk->vkCmdWriteBufferMarkerAMD(
+      cmd, VK_PIPELINE_STAGE_TOP_OF_PIPE_BIT, m_buffer,
+      u64{number % ENTRIES} * 2u * sizeof(u32), mark);
   return mark;
 }
 
@@ -95,7 +98,7 @@ void VulkanBreadcrumbs::end(const VkCommandBuffer cmd,
                             const u32 mark) noexcept {
   if (m_buffer == VK_NULL_HANDLE || mark == 0)
     return;
-  vkCmdWriteBufferMarkerAMD(
+  m_vk->vkCmdWriteBufferMarkerAMD(
       cmd, VK_PIPELINE_STAGE_BOTTOM_OF_PIPE_BIT, m_buffer,
       u64{number_of(mark) % ENTRIES} * 2u * sizeof(u32) + sizeof(u32), mark);
 }

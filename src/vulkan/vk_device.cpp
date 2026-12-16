@@ -1,4 +1,5 @@
 #include "src/vulkan/vk_device.h"
+#include "src/vulkan/vk_loader.h"
 
 #include <algorithm>
 #include <cstring>
@@ -13,6 +14,12 @@ namespace nx::gfx::detail {
 namespace {
 
 constexpr u32 REQUIRED_API_VERSION = VK_API_VERSION_1_1;
+
+template <typename Entry>
+[[nodiscard]] Entry loader_entry(const PFN_vkGetInstanceProcAddr resolve,
+                                 const char *const name) noexcept {
+  return reinterpret_cast<Entry>(resolve(VK_NULL_HANDLE, name));
+}
 
 /// Links a pNext feature-struct chain one block at a time. Holds `tail` by
 /// reference, so the caller's own `tail` always names the chain's end.
@@ -138,7 +145,7 @@ DeviceRoutes VulkanDevice::probe_routes(const gfx::route_flags disabled,
                                         const gfx::route_flags enabled,
                                         VkPhysicalDevice candidate,
                                         const VkPhysicalDeviceProperties &props,
-                                        const u32 instance_api_version) {
+                                        const u32 instance_api_version) const {
   DeviceRoutes out;
   const u32 core_version = props.apiVersion < instance_api_version
                                ? props.apiVersion
@@ -147,10 +154,11 @@ DeviceRoutes VulkanDevice::probe_routes(const gfx::route_flags disabled,
   out.core_13 = core_version >= VK_API_VERSION_1_3;
 
   u32 count = 0;
-  vkEnumerateDeviceExtensionProperties(candidate, nullptr, &count, nullptr);
+  m_vki.vkEnumerateDeviceExtensionProperties(candidate, nullptr, &count,
+                                             nullptr);
   nx::small_vector<VkExtensionProperties, 128> available(count);
-  vkEnumerateDeviceExtensionProperties(candidate, nullptr, &count,
-                                       available.data());
+  m_vki.vkEnumerateDeviceExtensionProperties(candidate, nullptr, &count,
+                                             available.data());
 
   const bool has_swapchain = listed(available, VK_KHR_SWAPCHAIN_EXTENSION_NAME);
 
@@ -328,7 +336,7 @@ DeviceRoutes VulkanDevice::probe_routes(const gfx::route_flags disabled,
   if (ext_executables)
     chain(executables);
 
-  vkGetPhysicalDeviceFeatures2(candidate, &features);
+  m_vki.vkGetPhysicalDeviceFeatures2(candidate, &features);
 
   const bool has_indexing =
       out.core_12
@@ -469,8 +477,8 @@ bool VulkanDevice::supports(const gfx::format format,
     return false;
 
   VkFormatProperties props{};
-  vkGetPhysicalDeviceFormatProperties(m_physical_device, to_vk_format(format),
-                                      &props);
+  m_vki.vkGetPhysicalDeviceFormatProperties(m_physical_device,
+                                            to_vk_format(format), &props);
   const VkFormatFeatureFlags have = props.optimalTilingFeatures;
 
   VkFormatFeatureFlags want = 0;
@@ -488,6 +496,18 @@ bool VulkanDevice::supports(const gfx::format format,
 VulkanDevice::~VulkanDevice() { shutdown(); }
 
 bool VulkanDevice::create_instance(const gfx::device_desc &desc) {
+  const auto vkEnumerateInstanceVersion =
+      loader_entry<PFN_vkEnumerateInstanceVersion>(
+          m_get_instance_proc_addr, "vkEnumerateInstanceVersion");
+  const auto vkEnumerateInstanceExtensionProperties =
+      loader_entry<PFN_vkEnumerateInstanceExtensionProperties>(
+          m_get_instance_proc_addr, "vkEnumerateInstanceExtensionProperties");
+  const auto vkEnumerateInstanceLayerProperties =
+      loader_entry<PFN_vkEnumerateInstanceLayerProperties>(
+          m_get_instance_proc_addr, "vkEnumerateInstanceLayerProperties");
+  const auto vkCreateInstance = loader_entry<PFN_vkCreateInstance>(
+      m_get_instance_proc_addr, "vkCreateInstance");
+
   u32 available_version = 0;
   NX_VK_TRY(vkEnumerateInstanceVersion(&available_version));
   if (available_version < REQUIRED_API_VERSION) {
@@ -617,8 +637,7 @@ bool VulkanDevice::create_instance(const gfx::device_desc &desc) {
   for (const char *const name : extensions)
     m_native_extensions.emplace_back(name);
 
-  // Loads every instance-level entry point; must precede any other vk* call.
-  volkLoadInstance(m_instance);
+  load_instance_table(m_get_instance_proc_addr, m_instance, m_vki);
 
   if (m_debug_utils)
     (void)rebuild_debug_messenger(false);
@@ -631,14 +650,14 @@ bool VulkanDevice::rebuild_debug_messenger(
     return !address_bindings;
 
   if (m_messenger != VK_NULL_HANDLE) {
-    vkDestroyDebugUtilsMessengerEXT(m_instance, m_messenger, nullptr);
+    m_vki.vkDestroyDebugUtilsMessengerEXT(m_instance, m_messenger, nullptr);
     m_messenger = VK_NULL_HANDLE;
   }
 
   VkDebugUtilsMessengerCreateInfoEXT info = debug_messenger_info(
       m_gpu_crash, m_gpu_crash.detailed(), address_bindings);
-  const VkResult result =
-      vkCreateDebugUtilsMessengerEXT(m_instance, &info, nullptr, &m_messenger);
+  const VkResult result = m_vki.vkCreateDebugUtilsMessengerEXT(
+      m_instance, &info, nullptr, &m_messenger);
   if (result == VK_SUCCESS)
     return true;
 
@@ -649,15 +668,15 @@ bool VulkanDevice::rebuild_debug_messenger(
     return false;
 
   info = debug_messenger_info(m_gpu_crash, m_gpu_crash.detailed(), false);
-  if (vkCreateDebugUtilsMessengerEXT(m_instance, &info, nullptr,
-                                     &m_messenger) != VK_SUCCESS)
+  if (m_vki.vkCreateDebugUtilsMessengerEXT(m_instance, &info, nullptr,
+                                           &m_messenger) != VK_SUCCESS)
     m_messenger = VK_NULL_HANDLE;
   return false;
 }
 
 bool VulkanDevice::select_physical_device() {
   u32 count = 0;
-  NX_VK_TRY(vkEnumeratePhysicalDevices(m_instance, &count, nullptr));
+  NX_VK_TRY(m_vki.vkEnumeratePhysicalDevices(m_instance, &count, nullptr));
   if (count == 0) {
     m_init_report.failure = gfx::device_init_failure::Unsupported;
     m_init_error = "No Vulkan graphics device was found.";
@@ -666,7 +685,8 @@ bool VulkanDevice::select_physical_device() {
   }
 
   nx::small_vector<VkPhysicalDevice, 8> devices(count);
-  NX_VK_TRY(vkEnumeratePhysicalDevices(m_instance, &count, devices.data()));
+  NX_VK_TRY(
+      m_vki.vkEnumeratePhysicalDevices(m_instance, &count, devices.data()));
 
   VkPhysicalDevice best = VK_NULL_HANDLE;
   u64 best_score = 0;
@@ -675,7 +695,7 @@ bool VulkanDevice::select_physical_device() {
   for (VkPhysicalDevice candidate : devices) {
     VkPhysicalDeviceProperties2 props{
         VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_PROPERTIES_2};
-    vkGetPhysicalDeviceProperties2(candidate, &props);
+    m_vki.vkGetPhysicalDeviceProperties2(candidate, &props);
     if (m_init_report.vendor_id == 0) {
       m_init_report.vendor_id = props.properties.vendorID;
       m_init_report.device_id = props.properties.deviceID;
@@ -721,7 +741,7 @@ bool VulkanDevice::select_physical_device() {
       score += 1ull << 39;
 
     VkPhysicalDeviceMemoryProperties mem{};
-    vkGetPhysicalDeviceMemoryProperties(candidate, &mem);
+    m_vki.vkGetPhysicalDeviceMemoryProperties(candidate, &mem);
     for (u32 i = 0; i < mem.memoryHeapCount; ++i)
       if (mem.memoryHeaps[i].flags & VK_MEMORY_HEAP_DEVICE_LOCAL_BIT)
         score += mem.memoryHeaps[i].size;
@@ -759,7 +779,7 @@ bool VulkanDevice::select_physical_device() {
   m_physical_device = best;
 
   VkPhysicalDeviceProperties selected_properties{};
-  vkGetPhysicalDeviceProperties(m_physical_device, &selected_properties);
+  m_vki.vkGetPhysicalDeviceProperties(m_physical_device, &selected_properties);
   m_init_report.vendor_id = selected_properties.vendorID;
   m_init_report.device_id = selected_properties.deviceID;
   m_gpu_crash.choose_tools(selected_properties.vendorID);
@@ -785,7 +805,7 @@ bool VulkanDevice::select_physical_device() {
     acceleration.pNext = props.pNext;
     props.pNext = &acceleration;
   }
-  vkGetPhysicalDeviceProperties2(m_physical_device, &props);
+  m_vki.vkGetPhysicalDeviceProperties2(m_physical_device, &props);
 
   m_device_name = props.properties.deviceName;
   m_caps.device_name = m_device_name;
@@ -879,7 +899,7 @@ bool VulkanDevice::select_physical_device() {
            m_caps.max_subgroup_size, m_caps.subgroup_size_control);
 
   VkPhysicalDeviceMemoryProperties mem{};
-  vkGetPhysicalDeviceMemoryProperties(m_physical_device, &mem);
+  m_vki.vkGetPhysicalDeviceMemoryProperties(m_physical_device, &mem);
   for (u32 i = 0; i < mem.memoryHeapCount; ++i) {
     if (mem.memoryHeaps[i].flags & VK_MEMORY_HEAP_DEVICE_LOCAL_BIT)
       m_caps.device_local_memory += mem.memoryHeaps[i].size;
@@ -910,11 +930,11 @@ bool VulkanDevice::select_physical_device() {
 bool VulkanDevice::create_logical_device(
     const std::span<gfx::native_device_client *const> clients) {
   u32 family_count = 0;
-  vkGetPhysicalDeviceQueueFamilyProperties(m_physical_device, &family_count,
-                                           nullptr);
+  m_vki.vkGetPhysicalDeviceQueueFamilyProperties(m_physical_device,
+                                                 &family_count, nullptr);
   nx::small_vector<VkQueueFamilyProperties, 8> families(family_count);
-  vkGetPhysicalDeviceQueueFamilyProperties(m_physical_device, &family_count,
-                                           families.data());
+  m_vki.vkGetPhysicalDeviceQueueFamilyProperties(
+      m_physical_device, &family_count, families.data());
 
   constexpr u32 INVALID_FAMILY = ~0u;
   u32 graphics = INVALID_FAMILY, compute = INVALID_FAMILY,
@@ -1238,11 +1258,11 @@ bool VulkanDevice::create_logical_device(
   nx::small_vector<ClientQueue, 2> client_queues;
   if (!clients.empty()) {
     u32 count = 0;
-    vkEnumerateDeviceExtensionProperties(m_physical_device, nullptr, &count,
-                                         nullptr);
+    m_vki.vkEnumerateDeviceExtensionProperties(m_physical_device, nullptr,
+                                               &count, nullptr);
     nx::small_vector<VkExtensionProperties, 128> available(count);
-    vkEnumerateDeviceExtensionProperties(m_physical_device, nullptr, &count,
-                                         available.data());
+    m_vki.vkEnumerateDeviceExtensionProperties(m_physical_device, nullptr,
+                                               &count, available.data());
     const gfx::native_device adapter = native();
     for (gfx::native_device_client *const client : clients)
       client->device_extensions(adapter, requested);
@@ -1289,7 +1309,7 @@ bool VulkanDevice::create_logical_device(
   info.ppEnabledExtensionNames = device_extensions.data();
 
   const VkResult created =
-      vkCreateDevice(m_physical_device, &info, nullptr, &m_device);
+      m_vki.vkCreateDevice(m_physical_device, &info, nullptr, &m_device);
   if (created != VK_SUCCESS && !clients.empty()) {
     nx::logw(nx::log::rhi,
              "the device cannot be made with what its native clients ask for "
@@ -1304,7 +1324,7 @@ bool VulkanDevice::create_logical_device(
   for (const char *const name : device_extensions)
     m_native_extensions.emplace_back(name);
 
-  volkLoadDevice(m_device);
+  load_device_table(m_vki, m_device, m_routes.core_12, m_routes.core_13, m_vk);
   if (!route_promoted_entry_points())
     return false;
 
@@ -1314,8 +1334,8 @@ bool VulkanDevice::create_logical_device(
     address_tracking = rebuild_debug_messenger(true);
   m_gpu_crash.aftermath().enable_checkpoints(m_gpu_crash.aftermath().active() &&
                                                  m_routes.diagnostics_config,
-                                             m_gpu_crash.labels());
-  m_gpu_crash.attach(m_device, m_device_name, m_routes.device_fault,
+                                             m_vk, m_gpu_crash.labels());
+  m_gpu_crash.attach(m_vk, m_device, m_device_name, m_routes.device_fault,
                      m_gpu_crash.detailed() &&
                          m_routes.device_fault_vendor_binary,
                      address_tracking);
@@ -1328,7 +1348,7 @@ bool VulkanDevice::create_logical_device(
            address_tracking ? "on" : "off");
 
   for (usize i = 0; i < nx::cast<usize>(gfx::queue_type::Count); ++i) {
-    vkGetDeviceQueue(m_device, m_queue_families[i], 0, &m_queues[i]);
+    m_vk.vkGetDeviceQueue(m_device, m_queue_families[i], 0, &m_queues[i]);
     m_queue_lock_of[i] = nx::cast<u8>(i);
     for (usize j = 0; j < i; ++j)
       if (m_queues[j] == m_queues[i]) {
@@ -1339,7 +1359,7 @@ bool VulkanDevice::create_logical_device(
 
   for (ClientQueue &made : client_queues) {
     VkQueue queue = VK_NULL_HANDLE;
-    vkGetDeviceQueue(m_device, made.queue.family, 0, &queue);
+    m_vk.vkGetDeviceQueue(m_device, made.queue.family, 0, &queue);
     made.queue.queue = queue;
     nx::logd(nx::log::rhi, "a native client's queue: family {}",
              made.queue.family);
@@ -1356,29 +1376,32 @@ bool VulkanDevice::create_logical_device(
 
 bool VulkanDevice::route_promoted_entry_points() noexcept {
   if (m_routes.core_12) {
-    vkGetBufferDeviceAddressKHR =
+    m_vk.vkGetBufferDeviceAddressKHR =
         reinterpret_cast<PFN_vkGetBufferDeviceAddressKHR>(
-            vkGetBufferDeviceAddress);
-    vkGetSemaphoreCounterValueKHR =
+            m_vk.vkGetBufferDeviceAddress);
+    m_vk.vkGetSemaphoreCounterValueKHR =
         reinterpret_cast<PFN_vkGetSemaphoreCounterValueKHR>(
-            vkGetSemaphoreCounterValue);
-    vkWaitSemaphoresKHR =
-        reinterpret_cast<PFN_vkWaitSemaphoresKHR>(vkWaitSemaphores);
+            m_vk.vkGetSemaphoreCounterValue);
+    m_vk.vkWaitSemaphoresKHR =
+        reinterpret_cast<PFN_vkWaitSemaphoresKHR>(m_vk.vkWaitSemaphores);
   }
   if (m_routes.core_13) {
-    vkCmdBeginRenderingKHR =
-        reinterpret_cast<PFN_vkCmdBeginRenderingKHR>(vkCmdBeginRendering);
-    vkCmdEndRenderingKHR =
-        reinterpret_cast<PFN_vkCmdEndRenderingKHR>(vkCmdEndRendering);
-    vkCmdPipelineBarrier2KHR =
-        reinterpret_cast<PFN_vkCmdPipelineBarrier2KHR>(vkCmdPipelineBarrier2);
-    vkCmdWriteTimestamp2KHR =
-        reinterpret_cast<PFN_vkCmdWriteTimestamp2KHR>(vkCmdWriteTimestamp2);
-    vkQueueSubmit2KHR = reinterpret_cast<PFN_vkQueueSubmit2KHR>(vkQueueSubmit2);
-    vkCmdSetCullModeEXT =
-        reinterpret_cast<PFN_vkCmdSetCullModeEXT>(vkCmdSetCullMode);
-    vkCmdSetFrontFaceEXT =
-        reinterpret_cast<PFN_vkCmdSetFrontFaceEXT>(vkCmdSetFrontFace);
+    m_vk.vkCmdBeginRenderingKHR =
+        reinterpret_cast<PFN_vkCmdBeginRenderingKHR>(m_vk.vkCmdBeginRendering);
+    m_vk.vkCmdEndRenderingKHR =
+        reinterpret_cast<PFN_vkCmdEndRenderingKHR>(m_vk.vkCmdEndRendering);
+    m_vk.vkCmdPipelineBarrier2KHR =
+        reinterpret_cast<PFN_vkCmdPipelineBarrier2KHR>(
+            m_vk.vkCmdPipelineBarrier2);
+    m_vk.vkCmdWriteTimestamp2KHR =
+        reinterpret_cast<PFN_vkCmdWriteTimestamp2KHR>(
+            m_vk.vkCmdWriteTimestamp2);
+    m_vk.vkQueueSubmit2KHR =
+        reinterpret_cast<PFN_vkQueueSubmit2KHR>(m_vk.vkQueueSubmit2);
+    m_vk.vkCmdSetCullModeEXT =
+        reinterpret_cast<PFN_vkCmdSetCullModeEXT>(m_vk.vkCmdSetCullMode);
+    m_vk.vkCmdSetFrontFaceEXT =
+        reinterpret_cast<PFN_vkCmdSetFrontFaceEXT>(m_vk.vkCmdSetFrontFace);
   }
 
   nx::small_vector<nx::string_view, 8> missing;
@@ -1387,29 +1410,29 @@ bool VulkanDevice::route_promoted_entry_points() noexcept {
     if (entry == nullptr)
       missing.push_back(name);
   };
-  require(vkGetBufferDeviceAddressKHR, "vkGetBufferDeviceAddressKHR");
-  require(vkGetSemaphoreCounterValueKHR, "vkGetSemaphoreCounterValueKHR");
-  require(vkWaitSemaphoresKHR, "vkWaitSemaphoresKHR");
+  require(m_vk.vkGetBufferDeviceAddressKHR, "vkGetBufferDeviceAddressKHR");
+  require(m_vk.vkGetSemaphoreCounterValueKHR, "vkGetSemaphoreCounterValueKHR");
+  require(m_vk.vkWaitSemaphoresKHR, "vkWaitSemaphoresKHR");
   if (m_routes.dynamic_rendering) {
-    require(vkCmdBeginRenderingKHR, "vkCmdBeginRenderingKHR");
-    require(vkCmdEndRenderingKHR, "vkCmdEndRenderingKHR");
+    require(m_vk.vkCmdBeginRenderingKHR, "vkCmdBeginRenderingKHR");
+    require(m_vk.vkCmdEndRenderingKHR, "vkCmdEndRenderingKHR");
   }
-  require(vkCmdPipelineBarrier2KHR, "vkCmdPipelineBarrier2KHR");
-  require(vkCmdWriteTimestamp2KHR, "vkCmdWriteTimestamp2KHR");
-  require(vkQueueSubmit2KHR, "vkQueueSubmit2KHR");
-  require(vkCmdSetCullModeEXT, "vkCmdSetCullModeEXT");
-  require(vkCmdSetFrontFaceEXT, "vkCmdSetFrontFaceEXT");
+  require(m_vk.vkCmdPipelineBarrier2KHR, "vkCmdPipelineBarrier2KHR");
+  require(m_vk.vkCmdWriteTimestamp2KHR, "vkCmdWriteTimestamp2KHR");
+  require(m_vk.vkQueueSubmit2KHR, "vkQueueSubmit2KHR");
+  require(m_vk.vkCmdSetCullModeEXT, "vkCmdSetCullModeEXT");
+  require(m_vk.vkCmdSetFrontFaceEXT, "vkCmdSetFrontFaceEXT");
 
   // Optional: a driver that enabled the extension but lacks a command loses
   // the feature, not the device.
   if (m_caps.acceleration_structures &&
-      (vkCreateAccelerationStructureKHR == nullptr ||
-       vkDestroyAccelerationStructureKHR == nullptr ||
-       vkGetAccelerationStructureBuildSizesKHR == nullptr ||
-       vkGetAccelerationStructureDeviceAddressKHR == nullptr ||
-       vkCmdBuildAccelerationStructuresKHR == nullptr ||
-       vkCmdWriteAccelerationStructuresPropertiesKHR == nullptr ||
-       vkCmdCopyAccelerationStructureKHR == nullptr)) {
+      (m_vk.vkCreateAccelerationStructureKHR == nullptr ||
+       m_vk.vkDestroyAccelerationStructureKHR == nullptr ||
+       m_vk.vkGetAccelerationStructureBuildSizesKHR == nullptr ||
+       m_vk.vkGetAccelerationStructureDeviceAddressKHR == nullptr ||
+       m_vk.vkCmdBuildAccelerationStructuresKHR == nullptr ||
+       m_vk.vkCmdWriteAccelerationStructuresPropertiesKHR == nullptr ||
+       m_vk.vkCmdCopyAccelerationStructureKHR == nullptr)) {
     nx::logw(nx::log::rhi, "the driver enabled acceleration structures "
                            "without their commands; ray tracing is off");
     m_caps.acceleration_structures = false;
@@ -1434,11 +1457,11 @@ bool VulkanDevice::route_promoted_entry_points() noexcept {
 }
 
 bool VulkanDevice::create_allocator() {
-  // volk loaded the entry points, so VMA must be handed them explicitly
-  // rather than resolving its own (VMA_STATIC/DYNAMIC_VULKAN_FUNCTIONS are 0).
+  // VMA resolves the rest itself (VMA_DYNAMIC_VULKAN_FUNCTIONS), through
+  // this device's own resolvers rather than volk's globals.
   VmaVulkanFunctions functions{};
-  functions.vkGetInstanceProcAddr = vkGetInstanceProcAddr;
-  functions.vkGetDeviceProcAddr = vkGetDeviceProcAddr;
+  functions.vkGetInstanceProcAddr = m_get_instance_proc_addr;
+  functions.vkGetDeviceProcAddr = m_vki.vkGetDeviceProcAddr;
 
   VmaAllocatorCreateInfo info{};
   info.physicalDevice = m_physical_device;
@@ -1478,10 +1501,9 @@ bool VulkanDevice::init(const gfx::device_desc &desc) {
   m_report_frame.store(0, std::memory_order_relaxed);
 
   if (desc.native_driver.custom()) {
-    const auto get_instance_proc_addr =
-        reinterpret_cast<PFN_vkGetInstanceProcAddr>(
-            desc.native_driver.find("vkGetInstanceProcAddr"));
-    if (get_instance_proc_addr == nullptr) {
+    m_get_instance_proc_addr = reinterpret_cast<PFN_vkGetInstanceProcAddr>(
+        desc.native_driver.find("vkGetInstanceProcAddr"));
+    if (m_get_instance_proc_addr == nullptr) {
       m_init_error = nx::format(
           "Graphics driver '{}' does not export vkGetInstanceProcAddr.",
           desc.native_driver.identity);
@@ -1490,8 +1512,11 @@ bool VulkanDevice::init(const gfx::device_desc &desc) {
                desc.native_driver.identity);
       return false;
     }
-    volkInitializeCustom(get_instance_proc_addr);
-    if (vkCreateInstance == nullptr || vkEnumerateInstanceVersion == nullptr) {
+    if (loader_entry<PFN_vkCreateInstance>(m_get_instance_proc_addr,
+                                           "vkCreateInstance") == nullptr ||
+        loader_entry<PFN_vkEnumerateInstanceVersion>(
+            m_get_instance_proc_addr, "vkEnumerateInstanceVersion") ==
+            nullptr) {
       m_init_error = nx::format(
           "Graphics driver '{}' does not expose the required Vulkan loader "
           "entry points.",
@@ -1504,7 +1529,8 @@ bool VulkanDevice::init(const gfx::device_desc &desc) {
     nx::logi(nx::log::rhi, "using graphics driver '{}'",
              desc.native_driver.identity);
   } else {
-    if (const VkResult result = volkInitialize(); result != VK_SUCCESS) {
+    if (const VkResult result = system_loader(m_get_instance_proc_addr);
+        result != VK_SUCCESS) {
       m_init_report.failure = gfx::device_init_failure::Unsupported;
       m_init_error = nx::format(
           "No Vulkan loader was found ({}). Install a graphics driver with "
@@ -1555,12 +1581,12 @@ bool VulkanDevice::init(const gfx::device_desc &desc) {
   type_info.initialValue = 0;
   VkSemaphoreCreateInfo semaphore_info{VK_STRUCTURE_TYPE_SEMAPHORE_CREATE_INFO};
   semaphore_info.pNext = &type_info;
-  NX_VK_DEVICE_TRY(*this, vkCreateSemaphore(m_device, &semaphore_info, nullptr,
-                                            &m_timeline));
+  NX_VK_DEVICE_TRY(*this, m_vk.vkCreateSemaphore(m_device, &semaphore_info,
+                                                 nullptr, &m_timeline));
   set_object_name(vk_handle_value(m_timeline), VK_OBJECT_TYPE_SEMAPHORE,
                   "frame timeline");
 
-  m_render_passes.init(m_device, m_routes.store_op_none);
+  m_render_passes.init(m_vk, m_device, m_routes.store_op_none);
   nx::logi(nx::log::rhi, "passes record through {}, bindless slots in {}",
            m_routes.dynamic_rendering ? "dynamic rendering" : "render passes",
            m_routes.descriptor_heap ? "descriptor heaps" : "a descriptor set");
@@ -1577,11 +1603,11 @@ bool VulkanDevice::init(const gfx::device_desc &desc) {
 
   if (m_caps.timestamps) {
     u32 families = 0;
-    vkGetPhysicalDeviceQueueFamilyProperties(m_physical_device, &families,
-                                             nullptr);
+    m_vki.vkGetPhysicalDeviceQueueFamilyProperties(m_physical_device, &families,
+                                                   nullptr);
     nx::vector<VkQueueFamilyProperties> properties(families);
-    vkGetPhysicalDeviceQueueFamilyProperties(m_physical_device, &families,
-                                             properties.data());
+    m_vki.vkGetPhysicalDeviceQueueFamilyProperties(m_physical_device, &families,
+                                                   properties.data());
     u32 copy_bits = 0;
     PFN_vkGetCalibratedTimestampsEXT calibrated = nullptr;
 #if !NX_BUILD_SHIPPING
@@ -1590,17 +1616,17 @@ bool VulkanDevice::init(const gfx::device_desc &desc) {
     if (m_routes.host_query_reset && copy_family < families)
       copy_bits = properties[copy_family].timestampValidBits;
     if (m_routes.calibrated_timestamps == VulkanCalibrationRoute::Khr)
-      calibrated = vkGetCalibratedTimestampsKHR;
+      calibrated = m_vk.vkGetCalibratedTimestampsKHR;
     else if (m_routes.calibrated_timestamps == VulkanCalibrationRoute::Ext)
-      calibrated = vkGetCalibratedTimestampsEXT;
+      calibrated = m_vk.vkGetCalibratedTimestampsEXT;
 #endif
-    m_gpu_markers.init(m_device, nx::cast<u32>(m_frames.size()),
+    m_gpu_markers.init(m_vk, m_device, nx::cast<u32>(m_frames.size()),
                        m_caps.timestamp_period_ns,
                        properties[graphics_family()].timestampValidBits,
                        copy_bits, calibrated, !m_caps.memoryless_attachments);
   }
   if (m_gpu_crash.enabled() && m_gpu_crash.detailed() && m_routes.buffer_marker)
-    (void)m_breadcrumbs.init(m_allocator);
+    (void)m_breadcrumbs.init(m_vk, m_allocator);
   if (m_gpu_crash.detailed())
     nx::logi(nx::log::rhi, "GPU breadcrumbs: {}",
              m_gpu_crash.aftermath().active() ? "Nsight Aftermath"
@@ -1609,30 +1635,27 @@ bool VulkanDevice::init(const gfx::device_desc &desc) {
 #if NX_PROFILE_ENABLED
   if (m_caps.timestamps) {
     PFN_vkGetPhysicalDeviceCalibrateableTimeDomainsEXT domains = nullptr;
-    PFN_vkGetCalibratedTimestampsEXT calibrated = nullptr;
-    if (m_routes.calibrated_timestamps == VulkanCalibrationRoute::Khr) {
-      domains = vkGetPhysicalDeviceCalibrateableTimeDomainsKHR;
-      calibrated = vkGetCalibratedTimestampsKHR;
-    } else if (m_routes.calibrated_timestamps == VulkanCalibrationRoute::Ext) {
-      domains = vkGetPhysicalDeviceCalibrateableTimeDomainsEXT;
-      calibrated = vkGetCalibratedTimestampsEXT;
-    }
-    m_gpu_profiler.init(
-        m_physical_device, m_device, graphics_queue(), graphics_family(),
-        nx::format("{} graphics", m_device_name), domains, calibrated);
+    if (m_routes.calibrated_timestamps == VulkanCalibrationRoute::Khr)
+      domains = m_vki.vkGetPhysicalDeviceCalibrateableTimeDomainsKHR;
+    else if (m_routes.calibrated_timestamps == VulkanCalibrationRoute::Ext)
+      domains = m_vki.vkGetPhysicalDeviceCalibrateableTimeDomainsEXT;
+    m_gpu_profiler.init(m_physical_device, m_device, graphics_queue(),
+                        graphics_family(),
+                        nx::format("{} graphics", m_device_name), domains,
+                        m_routes.calibrated_timestamps);
 
     u32 family_count = 0;
-    vkGetPhysicalDeviceQueueFamilyProperties(m_physical_device, &family_count,
-                                             nullptr);
+    m_vki.vkGetPhysicalDeviceQueueFamilyProperties(m_physical_device,
+                                                   &family_count, nullptr);
     nx::small_vector<VkQueueFamilyProperties, 8> families(family_count);
-    vkGetPhysicalDeviceQueueFamilyProperties(m_physical_device, &family_count,
-                                             families.data());
+    m_vki.vkGetPhysicalDeviceQueueFamilyProperties(
+        m_physical_device, &family_count, families.data());
     const u32 copy = m_queue_families[nx::cast<usize>(gfx::queue_type::Copy)];
     if (m_routes.host_query_reset && copy < family_count &&
         families[copy].timestampValidBits > 0)
       m_copy_profiler.init_host_reset(m_physical_device, m_device,
                                       nx::format("{} copy", m_device_name),
-                                      domains, calibrated);
+                                      domains, m_routes.calibrated_timestamps);
   }
 #endif
 
@@ -1666,8 +1689,8 @@ void VulkanDevice::shutdown() noexcept {
   // Before the buffers they live in.
   m_acceleration_structures.for_each(
       [this](VulkanAccelerationStructure &structure) {
-        vkDestroyAccelerationStructureKHR(m_device, structure.structure,
-                                          nullptr);
+        m_vk.vkDestroyAccelerationStructureKHR(m_device, structure.structure,
+                                               nullptr);
       });
   m_acceleration_structures.clear();
   m_buffers.for_each([this](VulkanBuffer &buf) {
@@ -1683,28 +1706,28 @@ void VulkanDevice::shutdown() noexcept {
   m_heaps.clear();
   m_samplers.for_each([&](VulkanSampler &sampler) {
     if (sampler.sampler != VK_NULL_HANDLE)
-      vkDestroySampler(m_device, sampler.sampler, nullptr);
+      m_vk.vkDestroySampler(m_device, sampler.sampler, nullptr);
   });
   m_samplers.clear();
   m_query_pools.for_each([&](VulkanQueryPool &queries) {
     if (queries.pool != VK_NULL_HANDLE)
-      vkDestroyQueryPool(m_device, queries.pool, nullptr);
+      m_vk.vkDestroyQueryPool(m_device, queries.pool, nullptr);
   });
   m_query_pools.clear();
   for (VulkanShader &shader : m_shaders)
     if (shader.module != VK_NULL_HANDLE)
-      vkDestroyShaderModule(m_device, shader.module, nullptr);
+      m_vk.vkDestroyShaderModule(m_device, shader.module, nullptr);
   m_shaders.clear();
   m_pipelines.for_each([this](VulkanPipeline &pipeline) {
     if (pipeline.pipeline != VK_NULL_HANDLE)
-      vkDestroyPipeline(m_device, pipeline.pipeline, nullptr);
+      m_vk.vkDestroyPipeline(m_device, pipeline.pipeline, nullptr);
   });
   m_pipelines.clear();
   m_render_passes.shutdown();
 
   save_pipeline_cache();
   if (m_pipeline_cache != VK_NULL_HANDLE) {
-    vkDestroyPipelineCache(m_device, m_pipeline_cache, nullptr);
+    m_vk.vkDestroyPipelineCache(m_device, m_pipeline_cache, nullptr);
     m_pipeline_cache = VK_NULL_HANDLE;
   }
 
@@ -1712,19 +1735,19 @@ void VulkanDevice::shutdown() noexcept {
 
   for (auto &frame : m_frames) {
     if (frame.slot.pool != VK_NULL_HANDLE)
-      vkDestroyCommandPool(m_device, frame.slot.pool, nullptr);
+      m_vk.vkDestroyCommandPool(m_device, frame.slot.pool, nullptr);
     for (const nx::unique_ptr<CommandSlot> &recorder : frame.recorders)
       if (recorder->pool != VK_NULL_HANDLE)
-        vkDestroyCommandPool(m_device, recorder->pool, nullptr);
+        m_vk.vkDestroyCommandPool(m_device, recorder->pool, nullptr);
   }
   m_frames.clear();
 
   for (const FrameWait &wait : m_frame_waits)
-    vkDestroySemaphore(m_device, wait.semaphore, nullptr);
+    m_vk.vkDestroySemaphore(m_device, wait.semaphore, nullptr);
   m_frame_waits.clear();
 
   if (m_timeline != VK_NULL_HANDLE) {
-    vkDestroySemaphore(m_device, m_timeline, nullptr);
+    m_vk.vkDestroySemaphore(m_device, m_timeline, nullptr);
     m_timeline = VK_NULL_HANDLE;
   }
 
@@ -1733,17 +1756,17 @@ void VulkanDevice::shutdown() noexcept {
     m_allocator = VK_NULL_HANDLE;
   }
   if (m_device != VK_NULL_HANDLE) {
-    vkDestroyDevice(m_device, nullptr);
+    m_vk.vkDestroyDevice(m_device, nullptr);
     m_device = VK_NULL_HANDLE;
   }
   m_gpu_crash.reset();
   m_report_frame.store(0, std::memory_order_relaxed);
   if (m_messenger != VK_NULL_HANDLE) {
-    vkDestroyDebugUtilsMessengerEXT(m_instance, m_messenger, nullptr);
+    m_vki.vkDestroyDebugUtilsMessengerEXT(m_instance, m_messenger, nullptr);
     m_messenger = VK_NULL_HANDLE;
   }
   if (m_instance != VK_NULL_HANDLE) {
-    vkDestroyInstance(m_instance, nullptr);
+    m_vki.vkDestroyInstance(m_instance, nullptr);
     m_instance = VK_NULL_HANDLE;
   }
 }
@@ -1753,7 +1776,8 @@ void VulkanDevice::wait_idle() noexcept {
       device_status() == gfx::gpu_device_status::Lost)
     return;
 
-  if (NX_VK_DEVICE_CHECK(*this, vkDeviceWaitIdle(m_device)) == VK_SUCCESS) {
+  if (NX_VK_DEVICE_CHECK(*this, m_vk.vkDeviceWaitIdle(m_device)) ==
+      VK_SUCCESS) {
     collect_garbage(~0ull);
     m_uploader.reclaim();
   }
@@ -1786,8 +1810,8 @@ void VulkanDevice::flush_uploads() noexcept {
   pool_info.queueFamilyIndex =
       m_queue_families[nx::cast<usize>(gfx::queue_type::Graphics)];
   VkCommandPool pool = VK_NULL_HANDLE;
-  if (NX_VK_DEVICE_CHECK(
-          *this, vkCreateCommandPool(m_device, &pool_info, nullptr, &pool)) !=
+  if (NX_VK_DEVICE_CHECK(*this, m_vk.vkCreateCommandPool(m_device, &pool_info,
+                                                         nullptr, &pool)) !=
       VK_SUCCESS)
     return;
 
@@ -1797,22 +1821,22 @@ void VulkanDevice::flush_uploads() noexcept {
   alloc.level = VK_COMMAND_BUFFER_LEVEL_PRIMARY;
   alloc.commandBufferCount = 1;
   VkCommandBuffer cmd = VK_NULL_HANDLE;
-  if (NX_VK_DEVICE_CHECK(*this, vkAllocateCommandBuffers(m_device, &alloc,
-                                                         &cmd)) != VK_SUCCESS) {
-    vkDestroyCommandPool(m_device, pool, nullptr);
+  if (NX_VK_DEVICE_CHECK(*this, m_vk.vkAllocateCommandBuffers(
+                                    m_device, &alloc, &cmd)) != VK_SUCCESS) {
+    m_vk.vkDestroyCommandPool(m_device, pool, nullptr);
     return;
   }
 
   VkCommandBufferBeginInfo begin{VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO};
   begin.flags = VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT;
-  if (NX_VK_DEVICE_CHECK(*this, vkBeginCommandBuffer(cmd, &begin)) !=
+  if (NX_VK_DEVICE_CHECK(*this, m_vk.vkBeginCommandBuffer(cmd, &begin)) !=
       VK_SUCCESS) {
-    vkDestroyCommandPool(m_device, pool, nullptr);
+    m_vk.vkDestroyCommandPool(m_device, pool, nullptr);
     return;
   }
   const u64 upload_wait = m_uploader.record_acquires(cmd);
-  if (NX_VK_DEVICE_CHECK(*this, vkEndCommandBuffer(cmd)) != VK_SUCCESS) {
-    vkDestroyCommandPool(m_device, pool, nullptr);
+  if (NX_VK_DEVICE_CHECK(*this, m_vk.vkEndCommandBuffer(cmd)) != VK_SUCCESS) {
+    m_vk.vkDestroyCommandPool(m_device, pool, nullptr);
     return;
   }
 
@@ -1846,22 +1870,22 @@ void VulkanDevice::flush_uploads() noexcept {
     const nx::scoped_lock<nx::mutex> held(
         queue_lock(gfx::queue_type::Graphics));
     submitted = NX_VK_DEVICE_CHECK(
-        *this,
-        vkQueueSubmit2KHR(m_queues[nx::cast<usize>(gfx::queue_type::Graphics)],
-                          1, &submit, VK_NULL_HANDLE));
+        *this, m_vk.vkQueueSubmit2KHR(
+                   m_queues[nx::cast<usize>(gfx::queue_type::Graphics)], 1,
+                   &submit, VK_NULL_HANDLE));
   }
   if (submitted != VK_SUCCESS) {
     unwind_timeline(value);
-    vkDestroyCommandPool(m_device, pool, nullptr);
+    m_vk.vkDestroyCommandPool(m_device, pool, nullptr);
     return;
   }
 
   if (NX_VK_DEVICE_CHECK(*this, wait_timeline(value)) != VK_SUCCESS) {
-    vkDestroyCommandPool(m_device, pool, nullptr);
+    m_vk.vkDestroyCommandPool(m_device, pool, nullptr);
     return;
   }
 
-  vkDestroyCommandPool(m_device, pool, nullptr);
+  m_vk.vkDestroyCommandPool(m_device, pool, nullptr);
   m_uploader.reclaim();
 }
 
@@ -1877,7 +1901,8 @@ void VulkanDevice::set_object_name(const u64 object, const VkObjectType type,
   info.objectType = type;
   info.objectHandle = object;
   info.pObjectName = terminated.c_str();
-  NX_VK_DEVICE_CHECK(*this, vkSetDebugUtilsObjectNameEXT(m_device, &info));
+  NX_VK_DEVICE_CHECK(*this,
+                     m_vki.vkSetDebugUtilsObjectNameEXT(m_device, &info));
   m_gpu_crash.name_object(object, type, name);
 }
 
@@ -1886,7 +1911,7 @@ gfx::gpu_memory_stats VulkanDevice::memory_stats() const noexcept {
   if (m_allocator == VK_NULL_HANDLE)
     return out;
   VkPhysicalDeviceMemoryProperties properties{};
-  vkGetPhysicalDeviceMemoryProperties(m_physical_device, &properties);
+  m_vki.vkGetPhysicalDeviceMemoryProperties(m_physical_device, &properties);
   VmaBudget budgets[VK_MAX_MEMORY_HEAPS];
   vmaGetHeapBudgets(m_allocator, budgets);
   out.heap_count = nx::min(properties.memoryHeapCount, gfx::GPU_MOST_HEAPS);
@@ -1904,11 +1929,11 @@ void VulkanDevice::destroy_texture_now(VulkanTexture &texture) noexcept {
   for (const u32 slot : texture.uav_indices)
     free_rw_slot(slot);
   for (const VkImageView uav : texture.uavs)
-    vkDestroyImageView(m_device, uav, nullptr);
+    m_vk.vkDestroyImageView(m_device, uav, nullptr);
   if (texture.srv != VK_NULL_HANDLE)
-    vkDestroyImageView(m_device, texture.srv, nullptr);
+    m_vk.vkDestroyImageView(m_device, texture.srv, nullptr);
   if (texture.rtv != VK_NULL_HANDLE)
-    vkDestroyImageView(m_device, texture.rtv, nullptr);
+    m_vk.vkDestroyImageView(m_device, texture.rtv, nullptr);
   if (texture.owns_image && texture.image != VK_NULL_HANDLE)
     vmaDestroyImage(m_allocator, texture.image, texture.allocation);
   if (texture.release != nullptr)
@@ -1951,8 +1976,9 @@ VkSemaphore VulkanDevice::acquire_frame_wait() noexcept {
     return VK_NULL_HANDLE;
   }
   VkSemaphore semaphore = VK_NULL_HANDLE;
-  if (NX_VK_DEVICE_CHECK(*this, vkCreateSemaphore(m_device, &info, nullptr,
-                                                  &semaphore)) != VK_SUCCESS)
+  if (NX_VK_DEVICE_CHECK(*this, m_vk.vkCreateSemaphore(m_device, &info, nullptr,
+                                                       &semaphore)) !=
+      VK_SUCCESS)
     return VK_NULL_HANDLE;
   set_object_name(vk_handle_value(semaphore), VK_OBJECT_TYPE_SEMAPHORE,
                   "frame wait");
@@ -2003,7 +2029,7 @@ void VulkanDevice::collect_frame_waits(
     if (!wait.released || wait.retire_after == 0 ||
         wait.retire_after > completed_timeline_value)
       continue;
-    vkDestroySemaphore(m_device, wait.semaphore, nullptr);
+    m_vk.vkDestroySemaphore(m_device, wait.semaphore, nullptr);
     m_frame_waits.erase(m_frame_waits.begin() + nx::cast<isize>(i - 1));
   }
 }
@@ -2021,7 +2047,7 @@ void VulkanDevice::collect_garbage(
 
     VulkanTexture *const texture = m_textures.try_get(pending.texture);
     if (texture == nullptr) {
-      vkDestroyImageView(m_device, pending.view, nullptr);
+      m_vk.vkDestroyImageView(m_device, pending.view, nullptr);
     } else {
       if (texture->srv != VK_NULL_HANDLE)
         retire({.view = texture->srv});
@@ -2051,8 +2077,8 @@ void VulkanDevice::collect_garbage(
     }
     if (VulkanAccelerationStructure *structure =
             m_acceleration_structures.try_get(pending.acceleration_structure)) {
-      vkDestroyAccelerationStructureKHR(m_device, structure->structure,
-                                        nullptr);
+      m_vk.vkDestroyAccelerationStructureKHR(m_device, structure->structure,
+                                             nullptr);
       m_acceleration_structures.erase(pending.acceleration_structure);
     }
     if (VulkanBuffer *buffer = m_buffers.try_get(pending.buffer)) {
@@ -2066,18 +2092,18 @@ void VulkanDevice::collect_garbage(
       m_buffers.erase(pending.buffer);
     }
     if (VulkanSampler *sampler = m_samplers.try_get(pending.sampler)) {
-      vkDestroySampler(m_device, sampler->sampler, nullptr);
+      m_vk.vkDestroySampler(m_device, sampler->sampler, nullptr);
       m_samplers.erase(pending.sampler);
     }
     if (VulkanPipeline *pipeline = m_pipelines.try_get(pending.pipeline)) {
-      vkDestroyPipeline(m_device, pipeline->pipeline, nullptr);
+      m_vk.vkDestroyPipeline(m_device, pipeline->pipeline, nullptr);
       m_pipelines.erase(pending.pipeline);
     }
     if (pending.view != VK_NULL_HANDLE)
-      vkDestroyImageView(m_device, pending.view, nullptr);
+      m_vk.vkDestroyImageView(m_device, pending.view, nullptr);
     if (VulkanQueryPool *queries = m_query_pools.try_get(pending.query_pool)) {
       if (queries->pool != VK_NULL_HANDLE)
-        vkDestroyQueryPool(m_device, queries->pool, nullptr);
+        m_vk.vkDestroyQueryPool(m_device, queries->pool, nullptr);
       m_query_pools.erase(pending.query_pool);
     }
     if (VulkanHeap *heap = m_heaps.try_get(pending.heap)) {
@@ -2102,8 +2128,10 @@ gfx::native_device VulkanDevice::native() const noexcept {
       .queue_family =
           m_queue_families[nx::cast<usize>(gfx::queue_type::Graphics)],
       .api_version = m_caps.api_version,
-      .get_instance_proc_addr = reinterpret_cast<void *>(vkGetInstanceProcAddr),
-      .get_device_proc_addr = reinterpret_cast<void *>(vkGetDeviceProcAddr),
+      .get_instance_proc_addr =
+          reinterpret_cast<void *>(m_get_instance_proc_addr),
+      .get_device_proc_addr =
+          reinterpret_cast<void *>(m_vki.vkGetDeviceProcAddr),
   };
 }
 
@@ -2163,9 +2191,9 @@ void VulkanDevice::describe_loss(gfx::gpu_crash_report &out) {
   u64 frames = 0;
   u64 uploads = 0;
   const VkResult read_frames =
-      vkGetSemaphoreCounterValueKHR(m_device, m_timeline, &frames);
-  const VkResult read_uploads =
-      vkGetSemaphoreCounterValueKHR(m_device, m_uploader.timeline(), &uploads);
+      m_vk.vkGetSemaphoreCounterValueKHR(m_device, m_timeline, &frames);
+  const VkResult read_uploads = m_vk.vkGetSemaphoreCounterValueKHR(
+      m_device, m_uploader.timeline(), &uploads);
   out.description.append(nx::format(
       "; frames {} submitted, {} done{}; this frame waits uploads to {}; "
       "uploads {} submitted, {} done{}",
@@ -2194,7 +2222,7 @@ void VulkanDevice::describe_loss(gfx::gpu_crash_report &out) {
   }
   if (!running.empty())
     out.description.append(nx::format("; running when lost: {}", running));
-  if (vkGetQueueCheckpointDataNV == nullptr)
+  if (m_vk.vkGetQueueCheckpointDataNV == nullptr)
     return;
   const gfx::queue_type types[] = {gfx::queue_type::Graphics,
                                    gfx::queue_type::Copy};
@@ -2203,10 +2231,10 @@ void VulkanDevice::describe_loss(gfx::gpu_crash_report &out) {
     if (queue == VK_NULL_HANDLE)
       continue;
     u32 count = 0;
-    vkGetQueueCheckpointDataNV(queue, &count, nullptr);
+    m_vk.vkGetQueueCheckpointDataNV(queue, &count, nullptr);
     nx::vector<VkCheckpointDataNV> data(
         count, VkCheckpointDataNV{VK_STRUCTURE_TYPE_CHECKPOINT_DATA_NV});
-    vkGetQueueCheckpointDataNV(queue, &count, data.data());
+    m_vk.vkGetQueueCheckpointDataNV(queue, &count, data.data());
     for (u32 i = 0; i < count; ++i)
       out.vendor_faults.push_back(
           {.description = nx::format(

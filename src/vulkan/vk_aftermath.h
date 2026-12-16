@@ -45,9 +45,10 @@ public:
   void checkpoint(VkCommandBuffer cmd, u64 label) noexcept;
   [[nodiscard]] bool checkpoints() const noexcept { return m_checkpoints; }
   /// @p labels names the checkpoints, and outlives this.
-  void enable_checkpoints(bool enabled,
+  void enable_checkpoints(bool enabled, const VolkDeviceTable &vk,
                           const VulkanPassLabels &labels) noexcept {
     m_checkpoints = enabled;
+    m_vk = &vk;
     m_labels = &labels;
   }
 
@@ -92,6 +93,7 @@ private:
   nx::string m_application;
   mutable nx::mutex m_lock;
   nx::blob<u8> m_dump;
+  const VolkDeviceTable *m_vk = nullptr;
   const VulkanPassLabels *m_labels = nullptr;
   /// By Aftermath's binary hash, and that hash by the shader's debug name.
   nx::hash_map<u64, Shader> m_shaders;

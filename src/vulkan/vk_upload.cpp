@@ -55,8 +55,8 @@ bool VulkanUploader::init(VulkanDevice *device) {
   VkCommandPoolCreateInfo pool_info{VK_STRUCTURE_TYPE_COMMAND_POOL_CREATE_INFO};
   pool_info.flags = VK_COMMAND_POOL_CREATE_RESET_COMMAND_BUFFER_BIT;
   pool_info.queueFamilyIndex = m_copy_family;
-  if (NX_VK_DEVICE_CHECK(
-          *m_device, vkCreateCommandPool(m_vk, &pool_info, nullptr, &m_pool)) !=
+  if (NX_VK_DEVICE_CHECK(*m_device, m_device->vk().vkCreateCommandPool(
+                                        m_vk, &pool_info, nullptr, &m_pool)) !=
       VK_SUCCESS)
     return false;
   m_device->set_object_name(vk_handle_value(m_pool),
@@ -67,9 +67,9 @@ bool VulkanUploader::init(VulkanDevice *device) {
   type_info.semaphoreType = VK_SEMAPHORE_TYPE_TIMELINE;
   VkSemaphoreCreateInfo sem_info{VK_STRUCTURE_TYPE_SEMAPHORE_CREATE_INFO};
   sem_info.pNext = &type_info;
-  if (NX_VK_DEVICE_CHECK(*m_device, vkCreateSemaphore(m_vk, &sem_info, nullptr,
-                                                      &m_timeline)) !=
-      VK_SUCCESS)
+  if (NX_VK_DEVICE_CHECK(
+          *m_device, m_device->vk().vkCreateSemaphore(
+                         m_vk, &sem_info, nullptr, &m_timeline)) != VK_SUCCESS)
     return false;
   m_device->set_object_name(vk_handle_value(m_timeline),
                             VK_OBJECT_TYPE_SEMAPHORE, "upload timeline");
@@ -119,14 +119,14 @@ void VulkanUploader::shutdown() noexcept {
   m_chunks.clear();
 
   if (m_pool != VK_NULL_HANDLE)
-    vkDestroyCommandPool(m_vk, m_pool, nullptr);
+    m_device->vk().vkDestroyCommandPool(m_vk, m_pool, nullptr);
   m_pool = VK_NULL_HANDLE;
   m_free_cmds.clear();
   m_inflight.clear();
   m_markers.clear();
 
   if (m_timeline != VK_NULL_HANDLE)
-    vkDestroySemaphore(m_vk, m_timeline, nullptr);
+    m_device->vk().vkDestroySemaphore(m_vk, m_timeline, nullptr);
   m_timeline = VK_NULL_HANDLE;
 
   m_image_acquires.clear();
@@ -142,8 +142,8 @@ u64 VulkanUploader::completed_value() const noexcept {
   u64 value = 0;
   if (m_timeline != VK_NULL_HANDLE && m_device != nullptr &&
       m_device->device_status() == gfx::gpu_device_status::Ready)
-    NX_VK_DEVICE_CHECK(*m_device,
-                       vkGetSemaphoreCounterValueKHR(m_vk, m_timeline, &value));
+    NX_VK_DEVICE_CHECK(*m_device, m_device->vk().vkGetSemaphoreCounterValueKHR(
+                                      m_vk, m_timeline, &value));
   return value;
 }
 
@@ -151,7 +151,7 @@ u64 VulkanUploader::graphics_completed() const noexcept {
   u64 value = 0;
   if (m_device != nullptr && m_device->m_timeline != VK_NULL_HANDLE &&
       m_device->device_status() == gfx::gpu_device_status::Ready)
-    NX_VK_DEVICE_CHECK(*m_device, vkGetSemaphoreCounterValueKHR(
+    NX_VK_DEVICE_CHECK(*m_device, m_device->vk().vkGetSemaphoreCounterValueKHR(
                                       m_vk, m_device->m_timeline, &value));
   return value;
 }
@@ -166,8 +166,9 @@ void VulkanUploader::wait_value(const u64 value) noexcept {
   wait.pSemaphores = &m_timeline;
   wait.pValues = &v;
   VkResult result = VK_SUCCESS;
-  nx::fiber::run_blocking(
-      [&] { result = vkWaitSemaphoresKHR(m_vk, &wait, UINT64_MAX); });
+  nx::fiber::run_blocking([&] {
+    result = m_device->vk().vkWaitSemaphoresKHR(m_vk, &wait, UINT64_MAX);
+  });
   NX_VK_DEVICE_CHECK(*m_device, result);
 }
 
@@ -195,7 +196,7 @@ VkCommandBuffer VulkanUploader::begin_cmd() {
     alloc.commandPool = m_pool;
     alloc.level = VK_COMMAND_BUFFER_LEVEL_PRIMARY;
     alloc.commandBufferCount = 1;
-    if (NX_VK_DEVICE_CHECK(*m_device, vkAllocateCommandBuffers(
+    if (NX_VK_DEVICE_CHECK(*m_device, m_device->vk().vkAllocateCommandBuffers(
                                           m_vk, &alloc, &cmd)) != VK_SUCCESS)
       return VK_NULL_HANDLE;
     m_device->set_object_name(vk_handle_value(cmd),
@@ -205,8 +206,8 @@ VkCommandBuffer VulkanUploader::begin_cmd() {
 
   VkCommandBufferBeginInfo begin{VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO};
   begin.flags = VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT;
-  if (NX_VK_DEVICE_CHECK(*m_device, vkBeginCommandBuffer(cmd, &begin)) !=
-      VK_SUCCESS)
+  if (NX_VK_DEVICE_CHECK(*m_device, m_device->vk().vkBeginCommandBuffer(
+                                        cmd, &begin)) != VK_SUCCESS)
     return VK_NULL_HANDLE;
   return cmd;
 }
@@ -248,7 +249,8 @@ void VulkanUploader::submit_signal(const VkCommandBuffer cmd, const u64 value,
     const nx::scoped_lock<nx::mutex> held(
         m_device->queue_lock(gfx::queue_type::Copy));
     (void)NX_VK_DEVICE_CHECK(
-        *m_device, vkQueueSubmit2KHR(m_queue, 1, &submit, VK_NULL_HANDLE));
+        *m_device,
+        m_device->vk().vkQueueSubmit2KHR(m_queue, 1, &submit, VK_NULL_HANDLE));
   }
 
   m_inflight.push_back({cmd, value});
@@ -257,7 +259,7 @@ void VulkanUploader::submit_signal(const VkCommandBuffer cmd, const u64 value,
 void VulkanUploader::flush_locked() {
   if (!m_batch_open)
     return;
-  NX_VK_DEVICE_CHECK(*m_device, vkEndCommandBuffer(m_batch_cmd));
+  NX_VK_DEVICE_CHECK(*m_device, m_device->vk().vkEndCommandBuffer(m_batch_cmd));
   m_value = m_batch_value;
   submit_signal(m_batch_cmd, m_batch_value);
   m_markers.push_back({m_ring_head, m_batch_value, m_graphics_hold});
@@ -582,11 +584,11 @@ gfx::upload_ticket VulkanUploader::try_upload_texture(
   VkDependencyInfo pre_dep{VK_STRUCTURE_TYPE_DEPENDENCY_INFO};
   pre_dep.imageMemoryBarrierCount = 1;
   pre_dep.pImageMemoryBarriers = &pre;
-  vkCmdPipelineBarrier2KHR(cmd, &pre_dep);
+  m_device->vk().vkCmdPipelineBarrier2KHR(cmd, &pre_dep);
 
-  vkCmdCopyBufferToImage(cmd, staging_buf, tex->image,
-                         VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL,
-                         nx::cast<u32>(copies.size()), copies.data());
+  m_device->vk().vkCmdCopyBufferToImage(
+      cmd, staging_buf, tex->image, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL,
+      nx::cast<u32>(copies.size()), copies.data());
 
   if (!qfot) {
     const VkStateInfo fin = m_device->state_info(final_state);
@@ -600,7 +602,7 @@ gfx::upload_ticket VulkanUploader::try_upload_texture(
     VkDependencyInfo post_dep{VK_STRUCTURE_TYPE_DEPENDENCY_INFO};
     post_dep.imageMemoryBarrierCount = 1;
     post_dep.pImageMemoryBarriers = &post;
-    vkCmdPipelineBarrier2KHR(cmd, &post_dep);
+    m_device->vk().vkCmdPipelineBarrier2KHR(cmd, &post_dep);
   }
 
   if (dedicated != nullptr)
@@ -716,9 +718,9 @@ gfx::upload_ticket VulkanUploader::try_upload_buffer(
   VkDependencyInfo before_copy_dep{VK_STRUCTURE_TYPE_DEPENDENCY_INFO};
   before_copy_dep.bufferMemoryBarrierCount = 1;
   before_copy_dep.pBufferMemoryBarriers = &before_copy;
-  vkCmdPipelineBarrier2KHR(cmd, &before_copy_dep);
+  m_device->vk().vkCmdPipelineBarrier2KHR(cmd, &before_copy_dep);
 
-  vkCmdCopyBuffer(cmd, staging_buf, buf->buffer, 1, &region);
+  m_device->vk().vkCmdCopyBuffer(cmd, staging_buf, buf->buffer, 1, &region);
 
   const bool qfot = needs_ownership_transfer();
   if (qfot) {
@@ -742,7 +744,7 @@ gfx::upload_ticket VulkanUploader::try_upload_buffer(
     VkDependencyInfo dep{VK_STRUCTURE_TYPE_DEPENDENCY_INFO};
     dep.bufferMemoryBarrierCount = 1;
     dep.pBufferMemoryBarriers = &bar;
-    vkCmdPipelineBarrier2KHR(cmd, &dep);
+    m_device->vk().vkCmdPipelineBarrier2KHR(cmd, &dep);
   }
 
   if (dedicated != nullptr)
@@ -790,9 +792,9 @@ VulkanUploader::clear_buffer(const gfx::buffer_handle handle,
   VkDependencyInfo before_fill_dep{VK_STRUCTURE_TYPE_DEPENDENCY_INFO};
   before_fill_dep.bufferMemoryBarrierCount = 1;
   before_fill_dep.pBufferMemoryBarriers = &before_fill;
-  vkCmdPipelineBarrier2KHR(cmd, &before_fill_dep);
+  m_device->vk().vkCmdPipelineBarrier2KHR(cmd, &before_fill_dep);
 
-  vkCmdFillBuffer(cmd, buf->buffer, 0, VK_WHOLE_SIZE, 0);
+  m_device->vk().vkCmdFillBuffer(cmd, buf->buffer, 0, VK_WHOLE_SIZE, 0);
 
   const bool qfot = needs_ownership_transfer();
   if (qfot) {
@@ -813,7 +815,7 @@ VulkanUploader::clear_buffer(const gfx::buffer_handle handle,
     VkDependencyInfo after_fill_dep{VK_STRUCTURE_TYPE_DEPENDENCY_INFO};
     after_fill_dep.bufferMemoryBarrierCount = 1;
     after_fill_dep.pBufferMemoryBarriers = &after_fill;
-    vkCmdPipelineBarrier2KHR(cmd, &after_fill_dep);
+    m_device->vk().vkCmdPipelineBarrier2KHR(cmd, &after_fill_dep);
   }
 
   if (m_batch_value > m_pending_wait)
@@ -865,13 +867,13 @@ VulkanUploader::read_buffer(const gfx::buffer_handle handle, const u64 offset,
   VkDependencyInfo before_read_dep{VK_STRUCTURE_TYPE_DEPENDENCY_INFO};
   before_read_dep.bufferMemoryBarrierCount = 1;
   before_read_dep.pBufferMemoryBarriers = &before_read;
-  vkCmdPipelineBarrier2KHR(cmd, &before_read_dep);
+  m_device->vk().vkCmdPipelineBarrier2KHR(cmd, &before_read_dep);
 
   VkBufferCopy region{};
   region.srcOffset = offset;
   region.dstOffset = 0;
   region.size = size;
-  vkCmdCopyBuffer(cmd, buf->buffer, chunk->buffer, 1, &region);
+  m_device->vk().vkCmdCopyBuffer(cmd, buf->buffer, chunk->buffer, 1, &region);
 
   VkMemoryBarrier2 host{VK_STRUCTURE_TYPE_MEMORY_BARRIER_2};
   host.srcStageMask = VK_PIPELINE_STAGE_2_COPY_BIT;
@@ -881,11 +883,11 @@ VulkanUploader::read_buffer(const gfx::buffer_handle handle, const u64 offset,
   VkDependencyInfo dep{VK_STRUCTURE_TYPE_DEPENDENCY_INFO};
   dep.memoryBarrierCount = 1;
   dep.pMemoryBarriers = &host;
-  vkCmdPipelineBarrier2KHR(cmd, &dep);
+  m_device->vk().vkCmdPipelineBarrier2KHR(cmd, &dep);
 
   m_device->copy_profiler().end_zone();
   m_device->gpu_markers().copy_end(cmd, marker);
-  NX_VK_DEVICE_CHECK(*m_device, vkEndCommandBuffer(cmd));
+  NX_VK_DEVICE_CHECK(*m_device, m_device->vk().vkEndCommandBuffer(cmd));
   const u64 value = ++m_value;
   submit_signal(cmd, value, true);
   chunk->value = value;
@@ -946,13 +948,14 @@ VulkanUploader::read_texture(const gfx::texture_handle handle, const u32 mip,
   VkDependencyInfo dep{VK_STRUCTURE_TYPE_DEPENDENCY_INFO};
   dep.imageMemoryBarrierCount = 1;
   dep.pImageMemoryBarriers = &to_src;
-  vkCmdPipelineBarrier2KHR(cmd, &dep);
+  m_device->vk().vkCmdPipelineBarrier2KHR(cmd, &dep);
 
   VkBufferImageCopy copy{};
   copy.imageSubresource = {aspect, mip, layer, 1};
   copy.imageExtent = {w, h, 1};
-  vkCmdCopyImageToBuffer(cmd, tex->image, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL,
-                         chunk->buffer, 1, &copy);
+  m_device->vk().vkCmdCopyImageToBuffer(cmd, tex->image,
+                                        VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL,
+                                        chunk->buffer, 1, &copy);
   tex->state = gfx::resource_state::CopySrc;
   // Anything graphics does with it afterwards needs an acquire, and the only
   // barrier that can pair with one is the release the next frame hand-off emits
@@ -971,11 +974,11 @@ VulkanUploader::read_texture(const gfx::texture_handle handle, const u32 mip,
   VkDependencyInfo host_dep{VK_STRUCTURE_TYPE_DEPENDENCY_INFO};
   host_dep.memoryBarrierCount = 1;
   host_dep.pMemoryBarriers = &host;
-  vkCmdPipelineBarrier2KHR(cmd, &host_dep);
+  m_device->vk().vkCmdPipelineBarrier2KHR(cmd, &host_dep);
 
   m_device->copy_profiler().end_zone();
   m_device->gpu_markers().copy_end(cmd, marker);
-  NX_VK_DEVICE_CHECK(*m_device, vkEndCommandBuffer(cmd));
+  NX_VK_DEVICE_CHECK(*m_device, m_device->vk().vkEndCommandBuffer(cmd));
   const u64 value = ++m_value;
   submit_signal(cmd, value, true);
   chunk->value = value;
@@ -1133,7 +1136,7 @@ void VulkanUploader::record_releases() {
     dep.pImageMemoryBarriers = barriers.data();
     dep.bufferMemoryBarrierCount = nx::cast<u32>(buffer_barriers.size());
     dep.pBufferMemoryBarriers = buffer_barriers.data();
-    vkCmdPipelineBarrier2KHR(cmd, &dep);
+    m_device->vk().vkCmdPipelineBarrier2KHR(cmd, &dep);
   }
 
   m_image_releases.clear();
@@ -1201,17 +1204,17 @@ void VulkanUploader::replay_graphics_copies(const VkCommandBuffer cmd) {
     VkDependencyInfo dep{VK_STRUCTURE_TYPE_DEPENDENCY_INFO};
     dep.imageMemoryBarrierCount = nx::cast<u32>(pre.size());
     dep.pImageMemoryBarriers = pre.data();
-    vkCmdPipelineBarrier2KHR(cmd, &dep);
+    m_device->vk().vkCmdPipelineBarrier2KHR(cmd, &dep);
 
     for (const GraphicsCopy &copy : m_graphics_copies)
       if (m_device->m_textures.try_get(copy.handle) != nullptr)
-        vkCmdCopyBufferToImage(
+        m_device->vk().vkCmdCopyBufferToImage(
             cmd, copy.buffer, copy.image, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL,
             nx::cast<u32>(copy.regions.size()), copy.regions.data());
 
     dep.imageMemoryBarrierCount = nx::cast<u32>(post.size());
     dep.pImageMemoryBarriers = post.data();
-    vkCmdPipelineBarrier2KHR(cmd, &dep);
+    m_device->vk().vkCmdPipelineBarrier2KHR(cmd, &dep);
   }
 
   if (m_markers.empty() || m_markers.back().head != m_ring_head)
@@ -1271,7 +1274,7 @@ u64 VulkanUploader::record_acquires(const VkCommandBuffer graphics_cmd) {
     dep.pImageMemoryBarriers = images.data();
     dep.bufferMemoryBarrierCount = nx::cast<u32>(buffers.size());
     dep.pBufferMemoryBarriers = buffers.data();
-    vkCmdPipelineBarrier2KHR(graphics_cmd, &dep);
+    m_device->vk().vkCmdPipelineBarrier2KHR(graphics_cmd, &dep);
   }
 
   // After the acquires, so an image this frame is taking ownership of is not

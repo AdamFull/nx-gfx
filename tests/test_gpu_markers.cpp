@@ -303,14 +303,16 @@ struct DirectMarkers {
   VkDevice vk = gfx::vk::logical_device(device);
   VkQueue queue = static_cast<VkQueue>(gfx::native(device).queue);
   VkCommandPool pool = VK_NULL_HANDLE;
+  VolkDeviceTable table{};
   nx::gfx::detail::VulkanGpuMarkers markers;
 
   DirectMarkers(gfx::device &owner, const bool inside_passes) : device(owner) {
     VkCommandPoolCreateInfo info{VK_STRUCTURE_TYPE_COMMAND_POOL_CREATE_INFO};
     info.queueFamilyIndex = gfx::vk::graphics_family(device);
     REQUIRE(vkCreateCommandPool(vk, &info, nullptr, &pool) == VK_SUCCESS);
-    markers.init(vk, 1, gfx::caps(device).timestamp_period_ns, 64, 0, nullptr,
-                 inside_passes);
+    volkLoadDeviceTable(&table, vk);
+    markers.init(table, vk, 1, gfx::caps(device).timestamp_period_ns, 64, 0,
+                 nullptr, inside_passes);
     markers.set_enabled(true);
   }
   ~DirectMarkers() {

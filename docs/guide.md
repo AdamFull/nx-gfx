@@ -513,6 +513,14 @@ of symbols from a process-local driver library instead of the system's. Its
 provider outlives the device and releases the library only after every
 native object is destroyed.
 
+Each Vulkan device calls through its own entry points, loaded through its own
+instance's layers and driver, so devices with different layers or drivers in
+one process stay apart. volk's process-wide entry points follow the device
+made last: through the system loader they are its trampolines, which find
+each handle's own device, and through a custom driver that driver's own.
+Native code that may share a process with devices on other drivers loads
+what it calls through the proc-address functions `native(dev)` hands out.
+
 What such a library must enable it asks before the device exists, through
 a `native_device_client` in `device_desc::native_clients`: instance and
 device extensions, then a patch of the device's features (Vulkan: the

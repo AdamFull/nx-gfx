@@ -59,9 +59,9 @@ public:
 
   /// @p calibrated reads the device's clock with its error, or is null. A
   /// @p copy_valid_bits of 0 means copies are not timed.
-  void init(VkDevice device, u32 frames, f32 period_ns, u32 valid_bits,
-            u32 copy_valid_bits, PFN_vkGetCalibratedTimestampsEXT calibrated,
-            bool inside_passes);
+  void init(const VolkDeviceTable &vk, VkDevice device, u32 frames,
+            f32 period_ns, u32 valid_bits, u32 copy_valid_bits,
+            PFN_vkGetCalibratedTimestampsEXT calibrated, bool inside_passes);
   void shutdown() noexcept;
 
   void set_enabled(bool on) noexcept {
@@ -122,6 +122,7 @@ private:
   void place(gpu_marker &marker, u64 begin_ticks, u64 end_ticks,
              u32 valid_bits) const noexcept;
 
+  const VolkDeviceTable *m_vk = nullptr;
   VkDevice m_device = VK_NULL_HANDLE;
   f64 m_period_ns = 0.0;
   u32 m_valid_bits = 64;

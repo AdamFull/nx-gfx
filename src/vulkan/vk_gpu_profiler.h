@@ -21,18 +21,18 @@ class VulkanGpuProfiler {
 public:
   /// Needs the queue idle: Tracy calibrates with a blocking submit, and resets
   /// queries in command buffers, which a transfer-only queue cannot record.
-  /// `calibrated` names the calibrated-timestamps entry points, or is null.
+  /// @p calibration names the calibrated-timestamps entry points, if any.
   void init(VkPhysicalDevice physical, VkDevice device, VkQueue queue,
             u32 family, nx::string_view label,
             PFN_vkGetPhysicalDeviceCalibrateableTimeDomainsEXT domains,
-            PFN_vkGetCalibratedTimestampsEXT calibrated);
+            VulkanCalibrationRoute calibration);
   /// For any queue: resets queries from the host instead. Needs hostQueryReset
   /// enabled and a host clock to calibrate against; stays off without one.
   void
   init_host_reset(VkPhysicalDevice physical, VkDevice device,
                   nx::string_view label,
                   PFN_vkGetPhysicalDeviceCalibrateableTimeDomainsEXT domains,
-                  PFN_vkGetCalibratedTimestampsEXT calibrated);
+                  VulkanCalibrationRoute calibration);
   void shutdown() noexcept;
 
   /// Reads finished zones and resets their queries, so it belongs at the top

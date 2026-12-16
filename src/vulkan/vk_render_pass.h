@@ -78,7 +78,8 @@ public:
 
   /// @p store_op_none: a read-only depth attachment stores nothing, rather
   /// than storing what it read.
-  void init(VkDevice device, bool store_op_none) noexcept;
+  void init(const VolkDeviceTable &vk, VkDevice device,
+            bool store_op_none) noexcept;
   void shutdown() noexcept;
 
   /// The pass for @p key, made now if it is new; null if the driver refused.
@@ -91,6 +92,7 @@ private:
   [[nodiscard]] VkRenderPass make_pass(const RenderPassKey &key) const;
   [[nodiscard]] VkFramebuffer make_framebuffer(const FramebufferKey &key) const;
 
+  const VolkDeviceTable *m_vk = nullptr;
   VkDevice m_device = VK_NULL_HANDLE;
   bool m_store_op_none = false;
   nx::mutex m_lock;

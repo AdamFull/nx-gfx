@@ -127,6 +127,7 @@ else ()
             src/vulkan/vk_breadcrumbs.h
             src/vulkan/vk_gpu_markers.h
             src/vulkan/vk_gpu_profiler.h
+            src/vulkan/vk_loader.h
             src/vulkan/vk_resource_ledger.h
             src/vulkan/vk_device.h
             src/vulkan/vk_mem_alloc_include.h
@@ -147,6 +148,7 @@ else ()
             src/vulkan/vk_render_pass.cpp
             src/vulkan/vk_resources.cpp
             src/vulkan/vk_swapchain.cpp
+            src/vulkan/vk_loader.cpp
             src/vulkan/vk_upload.cpp
             src/vulkan/vk_vma.cpp)
     if (WIN32)
@@ -219,6 +221,9 @@ else ()
             VMA_DYNAMIC_VULKAN_FUNCTIONS=1)
 
     target_link_libraries(nx_gfx PUBLIC nx::volk nx::vma nx::vulkan_headers)
+    # Every device-level call goes through the device's own table; volk's
+    # globals are declared only where src/vulkan/vk_loader.h says.
+    target_compile_definitions(nx_gfx PRIVATE VOLK_NO_DEVICE_PROTOTYPES)
 
     # Nsight Aftermath: GPU crash dumps on NVIDIA, where its SDK is found (an
     # installed Nsight Graphics carries one). Its library is loaded at run

@@ -1,3 +1,6 @@
+// Tracy records through volk's globals, the loader's trampolines.
+#undef VOLK_NO_DEVICE_PROTOTYPES
+
 #include "src/vulkan/vk_gpu_profiler.h"
 
 #if NX_PROFILE_ENABLED
@@ -74,12 +77,20 @@ bounded_calibration(const VkDevice device, const uint32_t count,
 }
 
 [[nodiscard]] PFN_vkGetCalibratedTimestampsEXT
-bounded(const PFN_vkGetCalibratedTimestampsEXT calibrated) noexcept {
-  if (calibrated != nullptr && calibrated == vkGetCalibratedTimestampsKHR)
-    return &bounded_calibration<vkGetCalibratedTimestampsKHR>;
-  if (calibrated != nullptr && calibrated == vkGetCalibratedTimestampsEXT)
-    return &bounded_calibration<vkGetCalibratedTimestampsEXT>;
-  return calibrated;
+bounded(const VulkanCalibrationRoute route) noexcept {
+  switch (route) {
+  case VulkanCalibrationRoute::Khr:
+    return vkGetCalibratedTimestampsKHR != nullptr
+               ? &bounded_calibration<vkGetCalibratedTimestampsKHR>
+               : nullptr;
+  case VulkanCalibrationRoute::Ext:
+    return vkGetCalibratedTimestampsEXT != nullptr
+               ? &bounded_calibration<vkGetCalibratedTimestampsEXT>
+               : nullptr;
+  case VulkanCalibrationRoute::None:
+    break;
+  }
+  return nullptr;
 }
 
 } // namespace
@@ -88,7 +99,7 @@ void VulkanGpuProfiler::init(
     const VkPhysicalDevice physical, const VkDevice device, const VkQueue queue,
     const u32 family, const nx::string_view label,
     const PFN_vkGetPhysicalDeviceCalibrateableTimeDomainsEXT domains,
-    const PFN_vkGetCalibratedTimestampsEXT calibrated) {
+    const VulkanCalibrationRoute calibration) {
   static_assert(sizeof(tracy::VkCtxScope) <= ZONE_BYTES);
   static_assert(alignof(tracy::VkCtxScope) <= alignof(std::max_align_t));
   if (m_context != nullptr)
@@ -109,7 +120,7 @@ void VulkanGpuProfiler::init(
   VkCommandBuffer cmd = VK_NULL_HANDLE;
   if (vkAllocateCommandBuffers(device, &alloc, &cmd) == VK_SUCCESS) {
     m_context = tracy::CreateVkContext(physical, device, queue, cmd, domains,
-                                       bounded(calibrated));
+                                       bounded(calibration));
     set_label(label);
   }
   vkDestroyCommandPool(device, pool, nullptr);
@@ -119,13 +130,13 @@ void VulkanGpuProfiler::init_host_reset(
     const VkPhysicalDevice physical, const VkDevice device,
     const nx::string_view label,
     const PFN_vkGetPhysicalDeviceCalibrateableTimeDomainsEXT domains,
-    const PFN_vkGetCalibratedTimestampsEXT calibrated) {
+    const VulkanCalibrationRoute calibration) {
   if (m_context != nullptr || vkResetQueryPool == nullptr ||
-      domains == nullptr || calibrated == nullptr ||
+      domains == nullptr || bounded(calibration) == nullptr ||
       !has_host_clock(physical, domains))
     return;
   m_context = tracy::CreateVkContext(physical, device, vkResetQueryPool,
-                                     domains, bounded(calibrated));
+                                     domains, bounded(calibration));
   set_label(label);
 }
 
@@ -188,11 +199,11 @@ namespace nx::gfx::detail {
 void VulkanGpuProfiler::init(VkPhysicalDevice, VkDevice, VkQueue, u32,
                              nx::string_view,
                              PFN_vkGetPhysicalDeviceCalibrateableTimeDomainsEXT,
-                             PFN_vkGetCalibratedTimestampsEXT) {}
+                             VulkanCalibrationRoute) {}
 void VulkanGpuProfiler::init_host_reset(
     VkPhysicalDevice, VkDevice, nx::string_view,
     PFN_vkGetPhysicalDeviceCalibrateableTimeDomainsEXT,
-    PFN_vkGetCalibratedTimestampsEXT) {}
+    VulkanCalibrationRoute) {}
 void VulkanGpuProfiler::shutdown() noexcept {}
 void VulkanGpuProfiler::collect(VkCommandBuffer) {}
 void VulkanGpuProfiler::collect_host(bool) {}

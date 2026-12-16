@@ -13,11 +13,12 @@ constexpr u64 RECALIBRATE_NS = 1'000'000'000;
 
 } // namespace
 
-void VulkanGpuMarkers::init(const VkDevice device, const u32 frames,
-                            const f32 period_ns, const u32 valid_bits,
-                            const u32 copy_valid_bits,
+void VulkanGpuMarkers::init(const VolkDeviceTable &vk, const VkDevice device,
+                            const u32 frames, const f32 period_ns,
+                            const u32 valid_bits, const u32 copy_valid_bits,
                             const PFN_vkGetCalibratedTimestampsEXT calibrated,
                             const bool inside_passes) {
+  m_vk = &vk;
   m_device = device;
   m_period_ns = period_ns;
   m_valid_bits = nx::clamp<u32>(valid_bits, 1, 64);
@@ -32,14 +33,14 @@ void VulkanGpuMarkers::init(const VkDevice device, const u32 frames,
 void VulkanGpuMarkers::shutdown() noexcept {
   for (const nx::unique_ptr<Slot> &slot : m_slots)
     if (slot->pool != VK_NULL_HANDLE)
-      vkDestroyQueryPool(m_device, slot->pool, nullptr);
+      m_vk->vkDestroyQueryPool(m_device, slot->pool, nullptr);
   m_slots.clear();
   m_open.store(nullptr, std::memory_order_release);
   m_ready.clear();
   m_ready_first = 0;
   m_ready_count = 0;
   if (m_copy_pool != VK_NULL_HANDLE)
-    vkDestroyQueryPool(m_device, m_copy_pool, nullptr);
+    m_vk->vkDestroyQueryPool(m_device, m_copy_pool, nullptr);
   m_copy_pool = VK_NULL_HANDLE;
   m_copies_count = 0;
 }
@@ -102,7 +103,8 @@ VulkanGpuMarkers::open_frame(const u32 frame, const VkCommandBuffer cmd) {
     VkQueryPoolCreateInfo create{VK_STRUCTURE_TYPE_QUERY_POOL_CREATE_INFO};
     create.queryType = VK_QUERY_TYPE_TIMESTAMP;
     create.queryCount = MOST_A_FRAME * 2;
-    if (vkCreateQueryPool(m_device, &create, nullptr, &slot.pool) != VK_SUCCESS)
+    if (m_vk->vkCreateQueryPool(m_device, &create, nullptr, &slot.pool) !=
+        VK_SUCCESS)
       return nullptr;
     slot.lists.resize(MOST_LISTS);
     for (List &list : slot.lists)
@@ -111,10 +113,10 @@ VulkanGpuMarkers::open_frame(const u32 frame, const VkCommandBuffer cmd) {
       m_ready.resize(READY_MARKERS);
   }
   if (!slot.ever_reset) {
-    vkCmdResetQueryPool(cmd, slot.pool, 0, MOST_A_FRAME * 2);
+    m_vk->vkCmdResetQueryPool(cmd, slot.pool, 0, MOST_A_FRAME * 2);
     slot.ever_reset = true;
   } else if (slot.to_reset != 0) {
-    vkCmdResetQueryPool(cmd, slot.pool, 0, slot.to_reset);
+    m_vk->vkCmdResetQueryPool(cmd, slot.pool, 0, slot.to_reset);
   }
   slot.to_reset = 0;
   if (m_calibrated != nullptr &&
@@ -175,8 +177,8 @@ void VulkanGpuMarkers::push(List &list, const VkCommandBuffer cmd,
   list.records.push_back(record);
   // Not the top of the pipe: a begin there may pass the group before it, and a
   // lane needs groups that do not overlap.
-  vkCmdWriteTimestamp(cmd, VK_PIPELINE_STAGE_BOTTOM_OF_PIPE_BIT, slot.pool,
-                      query);
+  m_vk->vkCmdWriteTimestamp(cmd, VK_PIPELINE_STAGE_BOTTOM_OF_PIPE_BIT,
+                            slot.pool, query);
 }
 
 void VulkanGpuMarkers::pop(List &list, const VkCommandBuffer cmd) noexcept {
@@ -185,9 +187,9 @@ void VulkanGpuMarkers::pop(List &list, const VkCommandBuffer cmd) noexcept {
   const u32 depth = --list.depth;
   if (depth >= MAX_DEPTH || list.open[depth] == NOT_TIMED)
     return;
-  vkCmdWriteTimestamp(cmd, VK_PIPELINE_STAGE_BOTTOM_OF_PIPE_BIT,
-                      list.slot->pool,
-                      list.records[list.open[depth]].query + 1);
+  m_vk->vkCmdWriteTimestamp(cmd, VK_PIPELINE_STAGE_BOTTOM_OF_PIPE_BIT,
+                            list.slot->pool,
+                            list.records[list.open[depth]].query + 1);
 }
 
 void VulkanGpuMarkers::end_open(List &list,
@@ -206,11 +208,11 @@ u32 VulkanGpuMarkers::copy_begin(const VkCommandBuffer cmd,
     VkQueryPoolCreateInfo create{VK_STRUCTURE_TYPE_QUERY_POOL_CREATE_INFO};
     create.queryType = VK_QUERY_TYPE_TIMESTAMP;
     create.queryCount = COPIES_WAITING * 2;
-    if (vkCreateQueryPool(m_device, &create, nullptr, &m_copy_pool) !=
+    if (m_vk->vkCreateQueryPool(m_device, &create, nullptr, &m_copy_pool) !=
         VK_SUCCESS)
       return NO_COPY;
     // A copy queue may not be able to reset a query, so this resets them here.
-    vkResetQueryPool(m_device, m_copy_pool, 0, COPIES_WAITING * 2);
+    m_vk->vkResetQueryPool(m_device, m_copy_pool, 0, COPIES_WAITING * 2);
     m_copies.resize(COPIES_WAITING);
   }
   if (m_copies_count == COPIES_WAITING) {
@@ -222,16 +224,16 @@ u32 VulkanGpuMarkers::copy_begin(const VkCommandBuffer cmd,
   Copy &entry = m_copies[copy];
   entry.name_size = nx::cast<u8>(nx::min(name.size(), GPU_MARKER_NAME_BYTES));
   std::memcpy(entry.name, name.data(), entry.name_size);
-  vkCmdWriteTimestamp(cmd, VK_PIPELINE_STAGE_BOTTOM_OF_PIPE_BIT, m_copy_pool,
-                      copy * 2);
+  m_vk->vkCmdWriteTimestamp(cmd, VK_PIPELINE_STAGE_BOTTOM_OF_PIPE_BIT,
+                            m_copy_pool, copy * 2);
   return copy;
 }
 
 void VulkanGpuMarkers::copy_end(const VkCommandBuffer cmd,
                                 const u32 copy) noexcept {
   if (copy != NO_COPY)
-    vkCmdWriteTimestamp(cmd, VK_PIPELINE_STAGE_BOTTOM_OF_PIPE_BIT, m_copy_pool,
-                        copy * 2 + 1);
+    m_vk->vkCmdWriteTimestamp(cmd, VK_PIPELINE_STAGE_BOTTOM_OF_PIPE_BIT,
+                              m_copy_pool, copy * 2 + 1);
 }
 
 void VulkanGpuMarkers::collect_copies() noexcept {
@@ -241,7 +243,7 @@ void VulkanGpuMarkers::collect_copies() noexcept {
       u64 ticks;
       u64 available;
     } results[2]{};
-    const VkResult result = vkGetQueryPoolResults(
+    const VkResult result = m_vk->vkGetQueryPoolResults(
         m_device, m_copy_pool, m_copies_first * 2, 2, sizeof(results), results,
         sizeof(Result),
         VK_QUERY_RESULT_64_BIT | VK_QUERY_RESULT_WITH_AVAILABILITY_BIT);
@@ -255,7 +257,7 @@ void VulkanGpuMarkers::collect_copies() noexcept {
     marker.name_size = entry.name_size;
     std::memcpy(marker.name, entry.name, entry.name_size);
     place(marker, results[0].ticks, results[1].ticks, m_copy_bits);
-    vkResetQueryPool(m_device, m_copy_pool, m_copies_first * 2, 2);
+    m_vk->vkResetQueryPool(m_device, m_copy_pool, m_copies_first * 2, 2);
     m_copies_first = (m_copies_first + 1) % COPIES_WAITING;
     --m_copies_count;
   }
@@ -293,7 +295,7 @@ void VulkanGpuMarkers::collect(Slot &slot) {
   m_ticks.resize(used);
   // No wait: its frame has finished, and a lost device reports that instead. A
   // recording that never ended leaves queries unwritten, and the frame goes.
-  const VkResult result = vkGetQueryPoolResults(
+  const VkResult result = m_vk->vkGetQueryPoolResults(
       m_device, slot.pool, 0, used, m_ticks.size() * sizeof(u64),
       m_ticks.data(), sizeof(u64), VK_QUERY_RESULT_64_BIT);
   if (result != VK_SUCCESS)

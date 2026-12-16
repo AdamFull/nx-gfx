@@ -54,23 +54,23 @@ public:
   VulkanCompiledPipeline &operator=(const VulkanCompiledPipeline &) = delete;
 
   VulkanCompiledPipeline(VulkanCompiledPipeline &&other) noexcept
-      : m_device(other.m_device), m_pipeline(other.m_pipeline),
+      : m_owner(other.m_owner), m_pipeline(other.m_pipeline),
         m_bind_point(other.m_bind_point), m_cull(other.m_cull),
         m_front_face(other.m_front_face), m_name(std::move(other.m_name)) {
-    other.m_device = VK_NULL_HANDLE;
+    other.m_owner = nullptr;
     other.m_pipeline = VK_NULL_HANDLE;
   }
 
   VulkanCompiledPipeline &operator=(VulkanCompiledPipeline &&other) noexcept {
     if (this != &other) {
       reset();
-      m_device = other.m_device;
+      m_owner = other.m_owner;
       m_pipeline = other.m_pipeline;
       m_bind_point = other.m_bind_point;
       m_cull = other.m_cull;
       m_front_face = other.m_front_face;
       m_name = std::move(other.m_name);
-      other.m_device = VK_NULL_HANDLE;
+      other.m_owner = nullptr;
       other.m_pipeline = VK_NULL_HANDLE;
     }
     return *this;
@@ -84,14 +84,15 @@ private:
   friend class VulkanDevice;
 
   void reset() noexcept {
-    if (m_device != VK_NULL_HANDLE && m_pipeline != VK_NULL_HANDLE)
-      vkDestroyPipeline(m_device, m_pipeline, nullptr);
-    m_device = VK_NULL_HANDLE;
+    if (m_owner != nullptr && m_pipeline != VK_NULL_HANDLE)
+      m_owner->vk().vkDestroyPipeline(m_owner->vk_device(), m_pipeline,
+                                      nullptr);
+    m_owner = nullptr;
     m_pipeline = VK_NULL_HANDLE;
     m_name.clear();
   }
 
-  VkDevice m_device = VK_NULL_HANDLE;
+  const VulkanDevice *m_owner = nullptr;
   VkPipeline m_pipeline = VK_NULL_HANDLE;
   VkPipelineBindPoint m_bind_point = VK_PIPELINE_BIND_POINT_GRAPHICS;
   VkCullModeFlags m_cull = VK_CULL_MODE_NONE;
@@ -204,8 +205,8 @@ VkShaderModule create_module(const VulkanDevice &owner, VkDevice device,
   info.codeSize = size;
   info.pCode = static_cast<const u32 *>(code);
   VkShaderModule module = VK_NULL_HANDLE;
-  NX_VK_DEVICE_CHECK(owner,
-                     vkCreateShaderModule(device, &info, nullptr, &module));
+  NX_VK_DEVICE_CHECK(
+      owner, owner.vk().vkCreateShaderModule(device, &info, nullptr, &module));
   return module;
 }
 
@@ -246,7 +247,7 @@ bool VulkanDevice::create_pipeline_cache(const nx::string_view path,
     const pipeline_cache_bytes initial =
         read_pipeline_cache(path, m_pipeline_cache_limit);
     VkPhysicalDeviceProperties props{};
-    vkGetPhysicalDeviceProperties(m_physical_device, &props);
+    m_vki.vkGetPhysicalDeviceProperties(m_physical_device, &props);
     const nx::string_view problem =
         initial.empty()
             ? nx::string_view{}
@@ -257,8 +258,8 @@ bool VulkanDevice::create_pipeline_cache(const nx::string_view path,
       info.initialDataSize = initial.size();
       info.pInitialData = initial.data();
       // Not a device failure: a driver refuses data with any error it likes.
-      const VkResult made =
-          vkCreatePipelineCache(m_device, &info, nullptr, &m_pipeline_cache);
+      const VkResult made = m_vk.vkCreatePipelineCache(m_device, &info, nullptr,
+                                                       &m_pipeline_cache);
       if (made == VK_SUCCESS) {
         m_pipeline_cache_saved_size = initial.size();
         m_pipeline_cache_loaded_size = initial.size();
@@ -274,8 +275,8 @@ bool VulkanDevice::create_pipeline_cache(const nx::string_view path,
   if (m_pipeline_cache == VK_NULL_HANDLE) {
     info.initialDataSize = 0;
     info.pInitialData = nullptr;
-    NX_VK_DEVICE_TRY(*this, vkCreatePipelineCache(m_device, &info, nullptr,
-                                                  &m_pipeline_cache));
+    NX_VK_DEVICE_TRY(*this, m_vk.vkCreatePipelineCache(m_device, &info, nullptr,
+                                                       &m_pipeline_cache));
   }
   set_object_name(vk_handle_value(m_pipeline_cache),
                   VK_OBJECT_TYPE_PIPELINE_CACHE, "pipeline cache");
@@ -300,8 +301,8 @@ bool VulkanDevice::save_pipeline_cache() noexcept {
     // reading a cache while one compiles.
     const nx::scoped_lock<nx::rw_lock> alone(m_pipeline_cache_use);
     if (NX_VK_DEVICE_CHECK(
-            *this, vkGetPipelineCacheData(m_device, m_pipeline_cache, &size,
-                                          nullptr)) != VK_SUCCESS ||
+            *this, m_vk.vkGetPipelineCacheData(m_device, m_pipeline_cache,
+                                               &size, nullptr)) != VK_SUCCESS ||
         size == 0)
       return false;
     // A cache only grows, so one the size of what the file holds has nothing
@@ -320,9 +321,9 @@ bool VulkanDevice::save_pipeline_cache() noexcept {
                size);
       return false;
     }
-    if (NX_VK_DEVICE_CHECK(
-            *this, vkGetPipelineCacheData(m_device, m_pipeline_cache, &size,
-                                          data.data())) != VK_SUCCESS ||
+    if (NX_VK_DEVICE_CHECK(*this, m_vk.vkGetPipelineCacheData(
+                                      m_device, m_pipeline_cache, &size,
+                                      data.data())) != VK_SUCCESS ||
         size == 0)
       return false;
   }
@@ -426,7 +427,7 @@ VulkanDevice::reflection(const gfx::shader_handle handle) const noexcept {
 
 void VulkanDevice::destroy_shader(const gfx::shader_handle handle) noexcept {
   if (VulkanShader *shader = m_shaders.try_get(handle)) {
-    vkDestroyShaderModule(m_device, shader->module, nullptr);
+    m_vk.vkDestroyShaderModule(m_device, shader->module, nullptr);
     m_shaders.erase(handle);
   }
 }
@@ -673,7 +674,7 @@ VulkanCompiledPipeline VulkanDevice::compile_graphics_pipeline(
   }
 
   VulkanCompiledPipeline compiled;
-  compiled.m_device = m_device;
+  compiled.m_owner = this;
   compiled.m_bind_point = VK_PIPELINE_BIND_POINT_GRAPHICS;
   compiled.m_cull = raster.cullMode;
   compiled.m_front_face = raster.frontFace;
@@ -681,9 +682,9 @@ VulkanCompiledPipeline VulkanDevice::compile_graphics_pipeline(
   // The cache is created without EXTERNALLY_SYNCHRONIZED, so the driver
   // guards it from other compiles: held shared, they still run together.
   const nx::shared_lock<nx::rw_lock> using_cache(m_pipeline_cache_use);
-  if (NX_VK_DEVICE_CHECK(
-          *this, vkCreateGraphicsPipelines(m_device, m_pipeline_cache, 1, &info,
-                                           nullptr, &compiled.m_pipeline)) !=
+  if (NX_VK_DEVICE_CHECK(*this, m_vk.vkCreateGraphicsPipelines(
+                                    m_device, m_pipeline_cache, 1, &info,
+                                    nullptr, &compiled.m_pipeline)) !=
       VK_SUCCESS) {
     nx::loge(nx::log::rhi, "create_graphics_pipeline('{}') failed", job.name);
     return {};
@@ -775,13 +776,13 @@ VulkanCompiledPipeline VulkanDevice::compile_compute_pipeline(
   }
 
   VulkanCompiledPipeline compiled;
-  compiled.m_device = m_device;
+  compiled.m_owner = this;
   compiled.m_bind_point = VK_PIPELINE_BIND_POINT_COMPUTE;
   compiled.m_name = job.name;
   const nx::shared_lock<nx::rw_lock> using_cache(m_pipeline_cache_use);
-  if (NX_VK_DEVICE_CHECK(
-          *this, vkCreateComputePipelines(m_device, m_pipeline_cache, 1, &info,
-                                          nullptr, &compiled.m_pipeline)) !=
+  if (NX_VK_DEVICE_CHECK(*this, m_vk.vkCreateComputePipelines(
+                                    m_device, m_pipeline_cache, 1, &info,
+                                    nullptr, &compiled.m_pipeline)) !=
       VK_SUCCESS) {
     nx::loge(nx::log::rhi, "create_compute_pipeline('{}') failed", job.name);
     return {};
@@ -796,14 +797,14 @@ void VulkanDevice::log_pipeline_statistics(const VkPipeline pipeline,
   VkPipelineInfoKHR info{VK_STRUCTURE_TYPE_PIPELINE_INFO_KHR};
   info.pipeline = pipeline;
   u32 count = 0;
-  if (vkGetPipelineExecutablePropertiesKHR(m_device, &info, &count, nullptr) !=
-      VK_SUCCESS)
+  if (m_vk.vkGetPipelineExecutablePropertiesKHR(m_device, &info, &count,
+                                                nullptr) != VK_SUCCESS)
     return;
   nx::small_vector<VkPipelineExecutablePropertiesKHR, 4> executables(count);
   for (VkPipelineExecutablePropertiesKHR &executable : executables)
     executable = {VK_STRUCTURE_TYPE_PIPELINE_EXECUTABLE_PROPERTIES_KHR};
-  if (vkGetPipelineExecutablePropertiesKHR(m_device, &info, &count,
-                                           executables.data()) != VK_SUCCESS)
+  if (m_vk.vkGetPipelineExecutablePropertiesKHR(
+          m_device, &info, &count, executables.data()) != VK_SUCCESS)
     return;
   for (u32 e = 0; e < count; ++e) {
     VkPipelineExecutableInfoKHR executable{
@@ -811,14 +812,14 @@ void VulkanDevice::log_pipeline_statistics(const VkPipeline pipeline,
     executable.pipeline = pipeline;
     executable.executableIndex = e;
     u32 stat_count = 0;
-    if (vkGetPipelineExecutableStatisticsKHR(m_device, &executable, &stat_count,
-                                             nullptr) != VK_SUCCESS)
+    if (m_vk.vkGetPipelineExecutableStatisticsKHR(
+            m_device, &executable, &stat_count, nullptr) != VK_SUCCESS)
       continue;
     nx::small_vector<VkPipelineExecutableStatisticKHR, 16> stats(stat_count);
     for (VkPipelineExecutableStatisticKHR &stat : stats)
       stat = {VK_STRUCTURE_TYPE_PIPELINE_EXECUTABLE_STATISTIC_KHR};
-    if (vkGetPipelineExecutableStatisticsKHR(m_device, &executable, &stat_count,
-                                             stats.data()) != VK_SUCCESS)
+    if (m_vk.vkGetPipelineExecutableStatisticsKHR(
+            m_device, &executable, &stat_count, stats.data()) != VK_SUCCESS)
       continue;
     nx::string line;
     for (const VkPipelineExecutableStatisticKHR &stat : stats) {
@@ -848,7 +849,7 @@ void VulkanDevice::write_pipeline_representations(
     const VkPipelineExecutableInfoKHR &executable, const nx::string_view name,
     const nx::string_view stage) const {
   u32 count = 0;
-  if (vkGetPipelineExecutableInternalRepresentationsKHR(
+  if (m_vk.vkGetPipelineExecutableInternalRepresentationsKHR(
           m_device, &executable, &count, nullptr) != VK_SUCCESS ||
       count == 0)
     return;
@@ -856,7 +857,7 @@ void VulkanDevice::write_pipeline_representations(
       count);
   for (VkPipelineExecutableInternalRepresentationKHR &one : found)
     one = {VK_STRUCTURE_TYPE_PIPELINE_EXECUTABLE_INTERNAL_REPRESENTATION_KHR};
-  if (vkGetPipelineExecutableInternalRepresentationsKHR(
+  if (m_vk.vkGetPipelineExecutableInternalRepresentationsKHR(
           m_device, &executable, &count, found.data()) != VK_SUCCESS)
     return;
   nx::small_vector<nx::blob<u8>, 4> data;
@@ -864,8 +865,9 @@ void VulkanDevice::write_pipeline_representations(
     data.emplace_back(one.dataSize);
     one.pData = data.back().data();
   }
-  const VkResult filled = vkGetPipelineExecutableInternalRepresentationsKHR(
-      m_device, &executable, &count, found.data());
+  const VkResult filled =
+      m_vk.vkGetPipelineExecutableInternalRepresentationsKHR(
+          m_device, &executable, &count, found.data());
   if (filled != VK_SUCCESS && filled != VK_INCOMPLETE)
     return;
   // A file name from the pipeline's, its stage's and the representation's.
@@ -904,7 +906,7 @@ VulkanDevice::publish_pipeline(gfx::pipeline_job &&opaque) {
   pipeline.cull = compiled.m_cull;
   pipeline.front_face = compiled.m_front_face;
   const nx::string name = std::move(compiled.m_name);
-  compiled.m_device = VK_NULL_HANDLE;
+  compiled.m_owner = nullptr;
   compiled.m_pipeline = VK_NULL_HANDLE;
   gfx::pipeline_handle handle;
   {
@@ -912,7 +914,7 @@ VulkanDevice::publish_pipeline(gfx::pipeline_job &&opaque) {
     handle = m_pipelines.insert(VulkanPipeline(pipeline));
   }
   if (!handle.valid()) {
-    vkDestroyPipeline(m_device, pipeline.pipeline, nullptr);
+    m_vk.vkDestroyPipeline(m_device, pipeline.pipeline, nullptr);
     return {};
   }
   set_object_name(vk_handle_value(pipeline.pipeline), VK_OBJECT_TYPE_PIPELINE,
@@ -939,21 +941,22 @@ void VulkanCommandContext::bind_pipeline(const gfx::pipeline_handle handle) {
   const VulkanPipeline *pipeline = m_device->pipeline(handle);
   if (pipeline == nullptr)
     return;
-  vkCmdBindPipeline(m_cmd, pipeline->bind_point, pipeline->pipeline);
+  m_device->vk().vkCmdBindPipeline(m_cmd, pipeline->bind_point,
+                                   pipeline->pipeline);
   if (pipeline->bind_point == VK_PIPELINE_BIND_POINT_GRAPHICS) {
-    vkCmdSetCullModeEXT(m_cmd, pipeline->cull);
-    vkCmdSetFrontFaceEXT(m_cmd, pipeline->front_face);
+    m_device->vk().vkCmdSetCullModeEXT(m_cmd, pipeline->cull);
+    m_device->vk().vkCmdSetFrontFaceEXT(m_cmd, pipeline->front_face);
   }
 }
 
 void VulkanCommandContext::set_cull_mode(const gfx::cull_mode cull) {
   if (m_cmd != VK_NULL_HANDLE)
-    vkCmdSetCullModeEXT(m_cmd, to_vk_cull(cull));
+    m_device->vk().vkCmdSetCullModeEXT(m_cmd, to_vk_cull(cull));
 }
 
 void VulkanCommandContext::set_front_face(const gfx::front_face face) {
   if (m_cmd != VK_NULL_HANDLE)
-    vkCmdSetFrontFaceEXT(m_cmd, to_vk_front_face(face));
+    m_device->vk().vkCmdSetFrontFaceEXT(m_cmd, to_vk_front_face(face));
 }
 
 void VulkanCommandContext::push_constants(const void *data, const u32 size,
@@ -964,11 +967,11 @@ void VulkanCommandContext::push_constants(const void *data, const u32 size,
     VkPushDataInfoEXT push{VK_STRUCTURE_TYPE_PUSH_DATA_INFO_EXT};
     push.offset = offset;
     push.data = {data, size};
-    vkCmdPushDataEXT(m_cmd, &push);
+    m_device->vk().vkCmdPushDataEXT(m_cmd, &push);
     return;
   }
-  vkCmdPushConstants(m_cmd, m_device->pipeline_layout(), VK_SHADER_STAGE_ALL,
-                     offset, size, data);
+  m_device->vk().vkCmdPushConstants(m_cmd, m_device->pipeline_layout(),
+                                    VK_SHADER_STAGE_ALL, offset, size, data);
 }
 
 void VulkanCommandContext::bind_index_buffer(const gfx::buffer_handle handle,
@@ -981,9 +984,10 @@ void VulkanCommandContext::bind_index_buffer(const gfx::buffer_handle handle,
     nx::loge(nx::log::rhi, "bind_index_buffer: handle is not live");
     return;
   }
-  vkCmdBindIndexBuffer(m_cmd, buffer->buffer, offset,
-                       type == gfx::index_type::U32 ? VK_INDEX_TYPE_UINT32
-                                                    : VK_INDEX_TYPE_UINT16);
+  m_device->vk().vkCmdBindIndexBuffer(m_cmd, buffer->buffer, offset,
+                                      type == gfx::index_type::U32
+                                          ? VK_INDEX_TYPE_UINT32
+                                          : VK_INDEX_TYPE_UINT16);
 }
 
 void VulkanCommandContext::draw(const u32 vertex_count,
@@ -992,7 +996,8 @@ void VulkanCommandContext::draw(const u32 vertex_count,
                                 const u32 first_instance) {
   if (m_device == nullptr)
     return;
-  vkCmdDraw(m_cmd, vertex_count, instance_count, first_vertex, first_instance);
+  m_device->vk().vkCmdDraw(m_cmd, vertex_count, instance_count, first_vertex,
+                           first_instance);
 }
 
 void VulkanCommandContext::draw_indexed(const u32 index_count,
@@ -1002,15 +1007,15 @@ void VulkanCommandContext::draw_indexed(const u32 index_count,
                                         const u32 first_instance) {
   if (m_device == nullptr)
     return;
-  vkCmdDrawIndexed(m_cmd, index_count, instance_count, first_index,
-                   vertex_offset, first_instance);
+  m_device->vk().vkCmdDrawIndexed(m_cmd, index_count, instance_count,
+                                  first_index, vertex_offset, first_instance);
 }
 
 void VulkanCommandContext::dispatch(const u32 groups_x, const u32 groups_y,
                                     const u32 groups_z) {
   if (m_device == nullptr)
     return;
-  vkCmdDispatch(m_cmd, groups_x, groups_y, groups_z);
+  m_device->vk().vkCmdDispatch(m_cmd, groups_x, groups_y, groups_z);
 }
 
 void VulkanCommandContext::draw_indirect(const gfx::buffer_handle buffer,
@@ -1021,7 +1026,7 @@ void VulkanCommandContext::draw_indirect(const gfx::buffer_handle buffer,
   const VulkanBuffer *buf = m_device->buffer(buffer);
   if (buf == nullptr)
     return;
-  vkCmdDrawIndirect(
+  m_device->vk().vkCmdDrawIndirect(
       m_cmd, buf->buffer, offset, draw_count,
       stride != 0 ? stride : nx::cast<u32>(sizeof(gfx::draw_indirect_command)));
 }
@@ -1034,7 +1039,7 @@ void VulkanCommandContext::draw_mesh_tasks_indirect(
   const VulkanBuffer *buf = m_device->buffer(buffer);
   if (buf == nullptr)
     return;
-  vkCmdDrawMeshTasksIndirectEXT(
+  m_device->vk().vkCmdDrawMeshTasksIndirectEXT(
       m_cmd, buf->buffer, offset, draw_count,
       stride != 0
           ? stride
@@ -1049,7 +1054,7 @@ void VulkanCommandContext::draw_indexed_indirect(
   const VulkanBuffer *buf = m_device->buffer(buffer);
   if (buf == nullptr)
     return;
-  vkCmdDrawIndexedIndirect(
+  m_device->vk().vkCmdDrawIndexedIndirect(
       m_cmd, buf->buffer, offset, draw_count,
       stride != 0 ? stride
                   : nx::cast<u32>(sizeof(gfx::draw_indexed_indirect_command)));
@@ -1062,7 +1067,7 @@ void VulkanCommandContext::dispatch_indirect(const gfx::buffer_handle buffer,
   const VulkanBuffer *buf = m_device->buffer(buffer);
   if (buf == nullptr)
     return;
-  vkCmdDispatchIndirect(m_cmd, buf->buffer, offset);
+  m_device->vk().vkCmdDispatchIndirect(m_cmd, buf->buffer, offset);
 }
 
 void VulkanCommandContext::begin_compute_pass(const nx::string_view name) {
