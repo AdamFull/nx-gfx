@@ -13,6 +13,7 @@
 namespace nx::gfx::detail {
 
 class VulkanDevice;
+struct VulkanTexture;
 
 class VulkanUploader {
 public:
@@ -42,9 +43,8 @@ public:
       gfx::buffer_handle handle,
       gfx::resource_state final_state = gfx::resource_state::ShaderReadOnly);
 
-  // The source must not be in concurrent use on the graphics queue - read after
-  // wait_idle(), or from a resource only the copy queue touches.
-
+  // A source the graphics family owns is read on the graphics queue, behind the
+  // frames submitted before it; one the copy queue still owns, on that queue.
   gfx::readback_result read_buffer(gfx::buffer_handle handle, u64 offset,
                                    u64 size);
   gfx::readback_result read_texture(gfx::texture_handle handle, u32 mip = 0,
@@ -163,8 +163,21 @@ private:
   void wait_for(const Marker &held) noexcept;
   Chunk *acquire_chunk(u64 size, bool host_read);
   VkCommandBuffer begin_cmd();
-  /// A readback first waits for the frames submitted before it.
-  void submit_signal(VkCommandBuffer cmd, u64 value, bool after_frames = false);
+  VkCommandBuffer begin_graphics_cmd();
+  /// Submits @p cmd, if any, to the copy queue once @p wait is reached, and
+  /// signals @p value on the upload timeline.
+  void submit_signal(VkCommandBuffer cmd, u64 value,
+                     const VkSemaphoreSubmitInfo *wait = nullptr);
+  /// What a copy-queue readback waits for: the frames submitted before it.
+  [[nodiscard]] VkSemaphoreSubmitInfo frames_wait() const noexcept;
+  /// Runs a readback recorded into a graphics command buffer, and signals
+  /// @p value on the upload timeline once it has, so only the copy queue ever
+  /// signals that timeline and its values stay in order.
+  void submit_graphics_read(VkCommandBuffer cmd, u64 value);
+  /// Whether the graphics family owns what a readback would read.
+  [[nodiscard]] bool read_on_graphics(const VulkanTexture &texture) const;
+  [[nodiscard]] bool read_on_graphics(VkBuffer buffer, u64 offset,
+                                      u64 size) const;
   void wait_value(u64 value) noexcept;
   void wait_graphics(u64 value) noexcept;
 
@@ -195,6 +208,11 @@ private:
 
   VkCommandPool m_pool = VK_NULL_HANDLE;
   VkSemaphore m_timeline = VK_NULL_HANDLE;
+  /// Readbacks of what the graphics family owns, with a dedicated copy family.
+  VkQueue m_graphics_queue = VK_NULL_HANDLE;
+  VkCommandPool m_graphics_pool = VK_NULL_HANDLE;
+  VkSemaphore m_graphics_reads = VK_NULL_HANDLE;
+  u64 m_graphics_read_value = 0;
   u64 m_value = 0;
   std::atomic<u64> m_bytes_uploaded{0};
 
@@ -213,9 +231,11 @@ private:
   u64 m_batch_value = 0;
 
   nx::small_vector<VkCommandBuffer, 8> m_free_cmds;
+  nx::small_vector<VkCommandBuffer, 2> m_free_graphics_cmds;
   struct Inflight {
     VkCommandBuffer cmd = VK_NULL_HANDLE;
     u64 value = 0;
+    bool graphics = false;
   };
   nx::small_vector<Inflight, 8> m_inflight;
   nx::small_vector<Chunk, 8> m_chunks;

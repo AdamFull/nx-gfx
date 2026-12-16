@@ -74,6 +74,26 @@ bool VulkanUploader::init(VulkanDevice *device) {
   m_device->set_object_name(vk_handle_value(m_timeline),
                             VK_OBJECT_TYPE_SEMAPHORE, "upload timeline");
 
+  if (needs_ownership_transfer()) {
+    m_graphics_queue =
+        device->m_queues[nx::cast<usize>(gfx::queue_type::Graphics)];
+    pool_info.queueFamilyIndex = m_graphics_family;
+    if (NX_VK_DEVICE_CHECK(*m_device, m_device->vk().vkCreateCommandPool(
+                                          m_vk, &pool_info, nullptr,
+                                          &m_graphics_pool)) != VK_SUCCESS)
+      return false;
+    m_device->set_object_name(vk_handle_value(m_graphics_pool),
+                              VK_OBJECT_TYPE_COMMAND_POOL,
+                              "graphics readback command pool");
+    if (NX_VK_DEVICE_CHECK(*m_device, m_device->vk().vkCreateSemaphore(
+                                          m_vk, &sem_info, nullptr,
+                                          &m_graphics_reads)) != VK_SUCCESS)
+      return false;
+    m_device->set_object_name(vk_handle_value(m_graphics_reads),
+                              VK_OBJECT_TYPE_SEMAPHORE,
+                              "graphics readback timeline");
+  }
+
   VkBufferCreateInfo buf_info{VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO};
   buf_info.size = RING_CAPACITY;
   buf_info.usage = VK_BUFFER_USAGE_TRANSFER_SRC_BIT;
@@ -121,13 +141,22 @@ void VulkanUploader::shutdown() noexcept {
   if (m_pool != VK_NULL_HANDLE)
     m_device->vk().vkDestroyCommandPool(m_vk, m_pool, nullptr);
   m_pool = VK_NULL_HANDLE;
+  if (m_graphics_pool != VK_NULL_HANDLE)
+    m_device->vk().vkDestroyCommandPool(m_vk, m_graphics_pool, nullptr);
+  m_graphics_pool = VK_NULL_HANDLE;
   m_free_cmds.clear();
+  m_free_graphics_cmds.clear();
   m_inflight.clear();
   m_markers.clear();
 
   if (m_timeline != VK_NULL_HANDLE)
     m_device->vk().vkDestroySemaphore(m_vk, m_timeline, nullptr);
   m_timeline = VK_NULL_HANDLE;
+  if (m_graphics_reads != VK_NULL_HANDLE)
+    m_device->vk().vkDestroySemaphore(m_vk, m_graphics_reads, nullptr);
+  m_graphics_reads = VK_NULL_HANDLE;
+  m_graphics_read_value = 0;
+  m_graphics_queue = VK_NULL_HANDLE;
 
   m_image_acquires.clear();
   m_image_releases.clear();
@@ -221,13 +250,92 @@ VkCommandBuffer VulkanUploader::ensure_batch() {
   return m_batch_cmd;
 }
 
-void VulkanUploader::submit_signal(const VkCommandBuffer cmd, const u64 value,
-                                   const bool after_frames) {
+VkCommandBuffer VulkanUploader::begin_graphics_cmd() {
+  VkCommandBuffer cmd = VK_NULL_HANDLE;
+  if (!m_free_graphics_cmds.empty()) {
+    cmd = m_free_graphics_cmds.back();
+    m_free_graphics_cmds.pop_back();
+  } else {
+    VkCommandBufferAllocateInfo alloc{
+        VK_STRUCTURE_TYPE_COMMAND_BUFFER_ALLOCATE_INFO};
+    alloc.commandPool = m_graphics_pool;
+    alloc.level = VK_COMMAND_BUFFER_LEVEL_PRIMARY;
+    alloc.commandBufferCount = 1;
+    if (NX_VK_DEVICE_CHECK(*m_device, m_device->vk().vkAllocateCommandBuffers(
+                                          m_vk, &alloc, &cmd)) != VK_SUCCESS)
+      return VK_NULL_HANDLE;
+    m_device->set_object_name(vk_handle_value(cmd),
+                              VK_OBJECT_TYPE_COMMAND_BUFFER,
+                              "graphics readback command buffer");
+  }
+
+  VkCommandBufferBeginInfo begin{VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO};
+  begin.flags = VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT;
+  if (NX_VK_DEVICE_CHECK(*m_device, m_device->vk().vkBeginCommandBuffer(
+                                        cmd, &begin)) != VK_SUCCESS)
+    return VK_NULL_HANDLE;
+  return cmd;
+}
+
+VkSemaphoreSubmitInfo VulkanUploader::frames_wait() const noexcept {
   VkSemaphoreSubmitInfo frames{VK_STRUCTURE_TYPE_SEMAPHORE_SUBMIT_INFO};
   frames.semaphore = m_device->m_timeline;
   frames.value = m_device->m_timeline_value;
   frames.stageMask = VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT;
-  const bool wait = after_frames && frames.value > 0;
+  return frames;
+}
+
+void VulkanUploader::submit_graphics_read(const VkCommandBuffer cmd,
+                                          const u64 value) {
+  // No wait on the frame timeline: a frame takes its value before it submits,
+  // so a wait here could name a later submit on this same queue. Queue order
+  // and the read's own barrier already put it behind every earlier frame.
+  VkSemaphoreSubmitInfo signal{VK_STRUCTURE_TYPE_SEMAPHORE_SUBMIT_INFO};
+  signal.semaphore = m_graphics_reads;
+  signal.value = ++m_graphics_read_value;
+  signal.stageMask = VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT;
+
+  VkCommandBufferSubmitInfo cmd_info{
+      VK_STRUCTURE_TYPE_COMMAND_BUFFER_SUBMIT_INFO};
+  cmd_info.commandBuffer = cmd;
+
+  VkSubmitInfo2 submit{VK_STRUCTURE_TYPE_SUBMIT_INFO_2};
+  submit.commandBufferInfoCount = 1;
+  submit.pCommandBufferInfos = &cmd_info;
+  submit.signalSemaphoreInfoCount = 1;
+  submit.pSignalSemaphoreInfos = &signal;
+  {
+    const nx::scoped_lock<nx::mutex> held(
+        m_device->queue_lock(gfx::queue_type::Graphics));
+    (void)NX_VK_DEVICE_CHECK(
+        *m_device, m_device->vk().vkQueueSubmit2KHR(m_graphics_queue, 1,
+                                                    &submit, VK_NULL_HANDLE));
+  }
+  m_inflight.push_back({cmd, value, true});
+
+  submit_signal(VK_NULL_HANDLE, value, &signal);
+}
+
+bool VulkanUploader::read_on_graphics(const VulkanTexture &texture) const {
+  return needs_ownership_transfer() && texture.owner != ImageOwner::Copy;
+}
+
+bool VulkanUploader::read_on_graphics(const VkBuffer buffer, const u64 offset,
+                                      const u64 size) const {
+  if (!needs_ownership_transfer())
+    return false;
+  // Buffers carry no owner: one the copy queue has written and not yet handed
+  // to a frame is the copy queue's, any other the frames'.
+  for (const BufferRelease &release : m_buffer_releases)
+    if (release.buffer == buffer && offset < release.offset + release.size &&
+        release.offset < offset + size)
+      return false;
+  return true;
+}
+
+void VulkanUploader::submit_signal(const VkCommandBuffer cmd, const u64 value,
+                                   const VkSemaphoreSubmitInfo *const wait) {
+  const bool waits = wait != nullptr && wait->value > 0;
 
   VkSemaphoreSubmitInfo signal{VK_STRUCTURE_TYPE_SEMAPHORE_SUBMIT_INFO};
   signal.semaphore = m_timeline;
@@ -239,10 +347,10 @@ void VulkanUploader::submit_signal(const VkCommandBuffer cmd, const u64 value,
   cmd_info.commandBuffer = cmd;
 
   VkSubmitInfo2 submit{VK_STRUCTURE_TYPE_SUBMIT_INFO_2};
-  submit.waitSemaphoreInfoCount = wait ? 1u : 0u;
-  submit.pWaitSemaphoreInfos = wait ? &frames : nullptr;
-  submit.commandBufferInfoCount = 1;
-  submit.pCommandBufferInfos = &cmd_info;
+  submit.waitSemaphoreInfoCount = waits ? 1u : 0u;
+  submit.pWaitSemaphoreInfos = waits ? wait : nullptr;
+  submit.commandBufferInfoCount = cmd != VK_NULL_HANDLE ? 1u : 0u;
+  submit.pCommandBufferInfos = cmd != VK_NULL_HANDLE ? &cmd_info : nullptr;
   submit.signalSemaphoreInfoCount = 1;
   submit.pSignalSemaphoreInfos = &signal;
   {
@@ -253,7 +361,8 @@ void VulkanUploader::submit_signal(const VkCommandBuffer cmd, const u64 value,
         m_device->vk().vkQueueSubmit2KHR(m_queue, 1, &submit, VK_NULL_HANDLE));
   }
 
-  m_inflight.push_back({cmd, value});
+  if (cmd != VK_NULL_HANDLE)
+    m_inflight.push_back({cmd, value});
 }
 
 void VulkanUploader::flush_locked() {
@@ -285,7 +394,11 @@ void VulkanUploader::reclaim_locked() {
 
   for (usize i = m_inflight.size(); i > 0; --i) {
     if (m_inflight[i - 1].value <= completed) {
-      m_free_cmds.push_back(m_inflight[i - 1].cmd);
+      const Inflight &done = m_inflight[i - 1];
+      if (done.graphics)
+        m_free_graphics_cmds.push_back(done.cmd);
+      else
+        m_free_cmds.push_back(done.cmd);
       m_inflight.erase(m_inflight.begin() + nx::cast<isize>(i - 1));
     }
   }
@@ -848,15 +961,23 @@ VulkanUploader::read_buffer(const gfx::buffer_handle handle, const u64 offset,
   if (chunk == nullptr)
     return {};
 
-  const VkCommandBuffer cmd = begin_cmd();
+  const bool on_graphics = read_on_graphics(buf->buffer, offset, size);
+  const VkCommandBuffer cmd = on_graphics ? begin_graphics_cmd() : begin_cmd();
   if (cmd == VK_NULL_HANDLE)
     return {};
-  m_device->copy_profiler().begin_zone(cmd, "read buffer");
-  const u32 marker = m_device->gpu_markers().copy_begin(cmd, "read buffer");
+  u32 marker = 0;
+  if (!on_graphics) {
+    m_device->copy_profiler().begin_zone(cmd, "read buffer");
+    marker = m_device->gpu_markers().copy_begin(cmd, "read buffer");
+  }
 
+  // On the graphics queue the frames before it wrote the source, at any stage.
   VkBufferMemoryBarrier2 before_read{VK_STRUCTURE_TYPE_BUFFER_MEMORY_BARRIER_2};
-  before_read.srcStageMask = VK_PIPELINE_STAGE_2_COPY_BIT;
-  before_read.srcAccessMask = to_memory_access(VK_ACCESS_2_TRANSFER_WRITE_BIT);
+  before_read.srcStageMask = on_graphics ? VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT
+                                         : VK_PIPELINE_STAGE_2_COPY_BIT;
+  before_read.srcAccessMask =
+      on_graphics ? VK_ACCESS_2_MEMORY_WRITE_BIT
+                  : to_memory_access(VK_ACCESS_2_TRANSFER_WRITE_BIT);
   before_read.dstStageMask = VK_PIPELINE_STAGE_2_COPY_BIT;
   before_read.dstAccessMask = to_memory_access(VK_ACCESS_2_TRANSFER_READ_BIT);
   before_read.srcQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
@@ -885,11 +1006,18 @@ VulkanUploader::read_buffer(const gfx::buffer_handle handle, const u64 offset,
   dep.pMemoryBarriers = &host;
   m_device->vk().vkCmdPipelineBarrier2KHR(cmd, &dep);
 
-  m_device->copy_profiler().end_zone();
-  m_device->gpu_markers().copy_end(cmd, marker);
+  if (!on_graphics) {
+    m_device->copy_profiler().end_zone();
+    m_device->gpu_markers().copy_end(cmd, marker);
+  }
   NX_VK_DEVICE_CHECK(*m_device, m_device->vk().vkEndCommandBuffer(cmd));
   const u64 value = ++m_value;
-  submit_signal(cmd, value, true);
+  if (on_graphics) {
+    submit_graphics_read(cmd, value);
+  } else {
+    const VkSemaphoreSubmitInfo frames = frames_wait();
+    submit_signal(cmd, value, &frames);
+  }
   chunk->value = value;
   return {{value}, chunk->mapped, size};
 }
@@ -920,24 +1048,21 @@ VulkanUploader::read_texture(const gfx::texture_handle handle, const u32 mip,
   if (chunk == nullptr)
     return {};
 
-  const VkCommandBuffer cmd = begin_cmd();
+  const bool on_graphics = read_on_graphics(*tex);
+  const VkCommandBuffer cmd = on_graphics ? begin_graphics_cmd() : begin_cmd();
   if (cmd == VK_NULL_HANDLE)
     return {};
-  m_device->copy_profiler().begin_zone(cmd, "read texture");
-  const u32 marker = m_device->gpu_markers().copy_begin(cmd, "read texture");
+  u32 marker = 0;
+  if (!on_graphics) {
+    m_device->copy_profiler().begin_zone(cmd, "read texture");
+    marker = m_device->gpu_markers().copy_begin(cmd, "read texture");
+  }
 
   const VkStateInfo from = m_device->state_info(tex->state);
   const bool qfot = needs_ownership_transfer();
-  if (qfot && tex->owner == ImageOwner::Graphics) {
-    nx::logw(log_up,
-             "read_texture: the graphics family owns this image, so what the "
-             "copy queue reads back is undefined. Read before presenting a "
-             "frame, while the copy queue still owns what it uploaded.");
-  }
-
   const bool copy_state = tex->state == gfx::resource_state::CopyDst ||
                           tex->state == gfx::resource_state::CopySrc;
-  const bool foreign = qfot && !copy_state;
+  const bool foreign = qfot && !on_graphics && !copy_state;
   VkImageMemoryBarrier2 to_src = whole_image_barrier(tex->image, aspect);
   to_src.srcStageMask = foreign ? VK_PIPELINE_STAGE_2_NONE : from.stage;
   to_src.srcAccessMask = foreign ? VK_ACCESS_2_NONE : from.access;
@@ -957,6 +1082,11 @@ VulkanUploader::read_texture(const gfx::texture_handle handle, const u32 mip,
                                         VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL,
                                         chunk->buffer, 1, &copy);
   tex->state = gfx::resource_state::CopySrc;
+  for (GraphicsCopy &pending : m_graphics_copies)
+    if (pending.image == tex->image)
+      pending.old_state = gfx::resource_state::CopySrc;
+  if (on_graphics)
+    tex->owner = ImageOwner::Graphics;
   // Anything graphics does with it afterwards needs an acquire, and the only
   // barrier that can pair with one is the release the next frame hand-off emits
   // - so book it now rather than leaving the image stranded on this queue.
@@ -976,11 +1106,18 @@ VulkanUploader::read_texture(const gfx::texture_handle handle, const u32 mip,
   host_dep.pMemoryBarriers = &host;
   m_device->vk().vkCmdPipelineBarrier2KHR(cmd, &host_dep);
 
-  m_device->copy_profiler().end_zone();
-  m_device->gpu_markers().copy_end(cmd, marker);
+  if (!on_graphics) {
+    m_device->copy_profiler().end_zone();
+    m_device->gpu_markers().copy_end(cmd, marker);
+  }
   NX_VK_DEVICE_CHECK(*m_device, m_device->vk().vkEndCommandBuffer(cmd));
   const u64 value = ++m_value;
-  submit_signal(cmd, value, true);
+  if (on_graphics) {
+    submit_graphics_read(cmd, value);
+  } else {
+    const VkSemaphoreSubmitInfo frames = frames_wait();
+    submit_signal(cmd, value, &frames);
+  }
   chunk->value = value;
   return {{value}, chunk->mapped, size};
 }

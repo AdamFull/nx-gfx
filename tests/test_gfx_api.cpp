@@ -1,3 +1,4 @@
+#include "core/foundation/diagnostics/log.h"
 #include "framework/nxtest.h"
 #include "owned_device.h"
 
@@ -8,6 +9,7 @@
 #include "nx/gfx/resources.h"
 #include "nx/gfx/upload.h"
 
+#include <atomic>
 #include <cstring>
 #include <span>
 #include <vector>
@@ -40,6 +42,22 @@ std::vector<u8> pattern(const u32 bytes, const u8 seed) {
     out[i] = nx::cast<u8>(i * 31 + seed);
   return out;
 }
+
+/// Counts what the uploader warns about: a readback it can only do wrong.
+class UploadWarnings final : public nx::log::Sink {
+public:
+  void write(const nx::log::Record &record) override {
+    if (record.level >= nx::log::Level::Warn && record.category != nullptr &&
+        std::strcmp(record.category->name, "upload") == 0)
+      m_count.fetch_add(1, std::memory_order_relaxed);
+  }
+  [[nodiscard]] u32 count() const noexcept {
+    return m_count.load(std::memory_order_relaxed);
+  }
+
+private:
+  std::atomic<u32> m_count{0};
+};
 
 gfx::buffer_handle readback_buffer(gfx::device &dev, const u64 size) {
   return gfx::create_buffer(dev, {.name = "readback",
@@ -145,6 +163,69 @@ TEST_CASE("gfx: buffer bytes go up and come back") {
   CHECK(gfx::upload_stats(dev).total_submits > 0);
 
   gfx::destroy_buffer(dev, buffer);
+}
+
+TEST_CASE("gfx: a readback sees what the frames before it wrote") {
+  nx::gfx::test::OwnedDevice dev;
+  if (!dev.init({.application_name = "nx gfx tests"}))
+    SKIP_NO_DEVICE();
+
+  const std::vector<u8> bytes = pattern(1024, 5);
+  const gfx::buffer_handle source = source_buffer(dev, bytes);
+  const gfx::buffer_handle target = gfx::create_buffer(
+      dev, {.name = "frame written",
+            .size = bytes.size(),
+            .usage = gfx::buffer_usage::CopySrc | gfx::buffer_usage::CopyDst});
+  REQUIRE(source.valid());
+  REQUIRE(target.valid());
+
+  const std::vector<u8> first = pattern(4 * 4 * 4, 11);
+  const std::vector<u8> second = pattern(4 * 4 * 4, 97);
+  const gfx::texture_handle texture = gfx::create_texture(
+      dev, {.name = "frame written",
+            .format = gfx::format::RGBA8_UNORM,
+            .width = 4,
+            .height = 4,
+            .usage = gfx::texture_usage::Sampled | gfx::texture_usage::CopyDst |
+                     gfx::texture_usage::CopySrc});
+  REQUIRE(texture.valid());
+  const gfx::image_subresource whole{
+      .size = first.size(), .width = 4, .height = 4, .row_pitch = 16};
+  gfx::wait_upload(dev, gfx::upload_texture(dev, texture, first, {&whole, 1}));
+
+  // The frame takes the texture over from the copy queue; the next upload into
+  // it is then the frame's to run, as is the copy into the target.
+  gfx::command_list *cmd = gfx::begin_headless_frame(dev);
+  REQUIRE(cmd != nullptr);
+  REQUIRE(gfx::end_headless_frame(dev));
+  gfx::wait_upload(dev, gfx::upload_texture(dev, texture, second, {&whole, 1}));
+  cmd = gfx::begin_headless_frame(dev);
+  REQUIRE(cmd != nullptr);
+  const gfx::buffer_barrier to_copy{.buffer = target,
+                                    .to = gfx::resource_state::CopyDst};
+  gfx::barrier(*cmd, nullptr, 0, &to_copy, 1);
+  CHECK(gfx::copy_buffer(*cmd, source, 0, target, 0, bytes.size()));
+  REQUIRE(gfx::end_headless_frame(dev));
+
+  UploadWarnings *const warnings = nx::allocate<UploadWarnings>();
+  nx::log::add_sink(warnings);
+  const gfx::readback_result buffer_read =
+      gfx::read_buffer(dev, target, 0, bytes.size());
+  gfx::wait_upload(dev, buffer_read.ticket);
+  REQUIRE(buffer_read.size == bytes.size());
+  CHECK(std::memcmp(buffer_read.data, bytes.data(), bytes.size()) == 0);
+
+  const gfx::readback_result texture_read = gfx::read_texture(dev, texture);
+  gfx::wait_upload(dev, texture_read.ticket);
+  REQUIRE(texture_read.size == second.size());
+  CHECK(std::memcmp(texture_read.data, second.data(), second.size()) == 0);
+  nx::log::flush();
+  CHECK(warnings->count() == 0u);
+  nx::log::remove_sink(warnings);
+
+  gfx::destroy_texture(dev, texture);
+  gfx::destroy_buffer(dev, target);
+  gfx::destroy_buffer(dev, source);
 }
 
 TEST_CASE("gfx: a device shut down with a heap still made frees it") {
