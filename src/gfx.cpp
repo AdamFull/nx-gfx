@@ -39,6 +39,10 @@ gpu_device_status device_status(const device &dev) noexcept {
   return be(dev).device_status();
 }
 
+u64 validation_errors(const device &dev) noexcept {
+  return be(dev).validation_errors();
+}
+
 u32 frames_in_flight(const device &dev) noexcept {
   return be(dev).frames_in_flight();
 }

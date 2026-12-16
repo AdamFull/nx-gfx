@@ -196,6 +196,8 @@ public:
 
   [[nodiscard]] const gfx::device_caps &caps() const noexcept { return m_caps; }
   [[nodiscard]] gfx::gpu_device_status device_status() const noexcept;
+  /// Metal's API validation stops the process at its first error instead.
+  [[nodiscard]] u64 validation_errors() const noexcept { return 0; }
 
   [[nodiscard]] u32 frames_in_flight() const noexcept;
 

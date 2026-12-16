@@ -44,7 +44,11 @@ public:
 
   VkBool32
   debug_message(VkDebugUtilsMessageSeverityFlagBitsEXT severity,
+                VkDebugUtilsMessageTypeFlagsEXT types,
                 const VkDebugUtilsMessengerCallbackDataEXT *data) noexcept;
+  [[nodiscard]] u64 validation_errors() const noexcept {
+    return m_validation_errors.load(std::memory_order_relaxed);
+  }
   void name_object(u64 object, VkObjectType type,
                    nx::string_view name) noexcept;
   VkResult check(VkResult result, const char *call, const char *file, i32 line,
@@ -88,6 +92,7 @@ private:
   VulkanFaultRoute m_route = VulkanFaultRoute::None;
   std::atomic<bool> m_lost{false};
   std::atomic<bool> m_reported{false};
+  std::atomic<u64> m_validation_errors{0};
   nx::spin_lock m_binding_lock;
   BindingEvent m_bindings[BINDING_CAPACITY] = {};
   u64 m_binding_sequence = 0;

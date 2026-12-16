@@ -33,11 +33,11 @@ struct PNextChainer {
 
 VKAPI_ATTR VkBool32 VKAPI_CALL debug_callback(
     VkDebugUtilsMessageSeverityFlagBitsEXT severity,
-    VkDebugUtilsMessageTypeFlagsEXT /*types*/,
+    VkDebugUtilsMessageTypeFlagsEXT types,
     const VkDebugUtilsMessengerCallbackDataEXT *data, void *user_data) {
   return user_data != nullptr
              ? nx::cast<VulkanGpuCrashReporter *>(user_data)->debug_message(
-                   severity, data)
+                   severity, types, data)
              : VK_FALSE;
 }
 

@@ -9,7 +9,8 @@ namespace nx::gfx::test {
 
 /// A test's device: made by init(), freed by shutdown() or with the owner,
 /// and usable wherever an nx::gfx::device is. Only use it after init()
-/// succeeded.
+/// succeeded. Freeing it fails the case if validation reported an error on
+/// it, which only a device with validation on can.
 class OwnedDevice {
 public:
   OwnedDevice() = default;
@@ -30,6 +31,8 @@ public:
   }
 
   void shutdown() noexcept {
+    if (m_device != nullptr)
+      CHECK(nx::gfx::validation_errors(*m_device) == 0u);
     nx::gfx::destroy_device(std::exchange(m_device, nullptr));
   }
 

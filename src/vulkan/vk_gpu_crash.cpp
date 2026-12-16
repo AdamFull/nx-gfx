@@ -161,7 +161,11 @@ void VulkanGpuCrashReporter::reset() noexcept {
 
 VkBool32 VulkanGpuCrashReporter::debug_message(
     const VkDebugUtilsMessageSeverityFlagBitsEXT severity,
+    const VkDebugUtilsMessageTypeFlagsEXT types,
     const VkDebugUtilsMessengerCallbackDataEXT *const data) noexcept {
+  if ((severity & VK_DEBUG_UTILS_MESSAGE_SEVERITY_ERROR_BIT_EXT) &&
+      (types & VK_DEBUG_UTILS_MESSAGE_TYPE_VALIDATION_BIT_EXT))
+    m_validation_errors.fetch_add(1, std::memory_order_relaxed);
   if (data != nullptr && m_address_tracking) {
     for (const VkBaseInStructure *next =
              static_cast<const VkBaseInStructure *>(data->pNext);

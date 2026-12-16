@@ -197,6 +197,9 @@ void destroy_device(device *dev) noexcept;
 
 [[nodiscard]] const device_caps &caps(const device &dev) noexcept;
 [[nodiscard]] gpu_device_status device_status(const device &dev) noexcept;
+/// The errors validation has reported on @p dev since it was made: zero
+/// where device_desc::enable_validation is off or the layer is missing.
+[[nodiscard]] u64 validation_errors(const device &dev) noexcept;
 [[nodiscard]] u32 frames_in_flight(const device &dev) noexcept;
 [[nodiscard]] bool supports(const device &dev, format fmt,
                             texture_usage_flags usage);

@@ -474,6 +474,9 @@ public:
   [[nodiscard]] gfx::gpu_device_status device_status() const noexcept {
     return m_gpu_crash.status();
   }
+  [[nodiscard]] u64 validation_errors() const noexcept {
+    return m_gpu_crash.validation_errors();
+  }
   [[nodiscard]] VulkanAftermath &aftermath() const noexcept {
     return m_gpu_crash.aftermath();
   }

@@ -27,6 +27,11 @@ waits for the GPU, then frees everything. A device has no reference count:
 the thread dropping the last reference would destroy swapchains the owner
 thread owns.
 
+`device_desc::enable_validation`, on in debug builds, loads the Vulkan
+validation layer where it is installed; its errors are logged, and
+`validation_errors(dev)` counts them. Metal's API validation stops the
+process at its first error instead, so there the count stays zero.
+
 A device hands out `texture_handle`, `buffer_handle`,
 `acceleration_structure_handle` (32 index bits, as they churn: a streaming
 atlas would wrap 8 version bits in a long session), and `sampler_handle`,
@@ -594,7 +599,8 @@ it with. The wait for the dump is bounded.
 ## Testing
 
 `nx_gfx_tests` (ctest label `gfx`) skips a case that needs a device where
-none can be made. ctest runs it again (label `routes`) on the render-pass
+none can be made, and fails one whose device validation reported an error
+on. ctest runs it again (label `routes`) on the render-pass
 route (`render passes: `) and the descriptor-heap route
 (`descriptor heaps: `); the `ray_queries` route is checked with a device of
 its own. Metal is maintained with the Vulkan backend but runs in none of

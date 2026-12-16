@@ -374,4 +374,42 @@ TEST_CASE("rhi native: commands recorded into the device's own command "
   destroy_set_layout(vk_device, foreign_set_layout, nullptr);
 }
 
+TEST_CASE("rhi native: a device counts the errors validation reports on it") {
+  gfx::device_desc desc{};
+  desc.application_name = "nx validation count";
+  desc.enable_validation = true;
+  auto made = gfx::create_device(desc);
+  if (!made)
+    SKIP_NO_DEVICE();
+  gfx::device &device = *made.value();
+  const gfx::native_device native = gfx::native(device);
+  REQUIRE(native.api == gfx::native_api::Vulkan);
+  const auto vk_device = static_cast<VkDevice>(native.device);
+  const auto gdpa =
+      reinterpret_cast<PFN_vkGetDeviceProcAddr>(native.get_device_proc_addr);
+  const auto create_buffer =
+      reinterpret_cast<PFN_vkCreateBuffer>(gdpa(vk_device, "vkCreateBuffer"));
+  const auto destroy_buffer =
+      reinterpret_cast<PFN_vkDestroyBuffer>(gdpa(vk_device, "vkDestroyBuffer"));
+  const u64 before = gfx::validation_errors(device);
+
+  ValidationErrors *const errors = nx::allocate<ValidationErrors>();
+  nx::log::add_sink(errors);
+  const VkBufferCreateInfo no_usage{
+      .sType = VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO, .size = 16, .usage = 0};
+  VkBuffer buffer = VK_NULL_HANDLE;
+  (void)create_buffer(vk_device, &no_usage, nullptr, &buffer);
+  if (buffer != VK_NULL_HANDLE)
+    destroy_buffer(vk_device, buffer, nullptr);
+  nx::log::flush();
+  const u32 logged = errors->count();
+  nx::log::remove_sink(errors);
+  const u64 counted = gfx::validation_errors(device) - before;
+  gfx::destroy_device(&device);
+  if (logged == 0)
+    SKIP("the Vulkan validation layer is not installed");
+  CHECK(before == 0u);
+  CHECK(counted == logged);
+}
+
 #endif
