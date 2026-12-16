@@ -1718,9 +1718,10 @@ void VulkanDevice::shutdown() noexcept {
       m_vk.vkDestroyQueryPool(m_device, queries.pool, nullptr);
   });
   m_query_pools.clear();
-  for (VulkanShader &shader : m_shaders)
+  m_shaders.for_each([this](VulkanShader &shader) {
     if (shader.module != VK_NULL_HANDLE)
       m_vk.vkDestroyShaderModule(m_device, shader.module, nullptr);
+  });
   m_shaders.clear();
   m_pipelines.for_each([this](VulkanPipeline &pipeline) {
     if (pipeline.pipeline != VK_NULL_HANDLE)

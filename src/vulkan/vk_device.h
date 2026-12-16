@@ -1011,7 +1011,7 @@ private:
   nx::sync_slot_map<VulkanSampler, gfx::sampler_handle> m_samplers;
   nx::sync_slot_map<VulkanQueryPool, gfx::query_pool_handle> m_query_pools;
   nx::sync_slot_map<VulkanHeap, gfx::heap_handle> m_heaps;
-  nx::slot_map<VulkanShader, gfx::shader_handle> m_shaders;
+  nx::sync_slot_map<VulkanShader, gfx::shader_handle> m_shaders;
   nx::sync_slot_map<VulkanPipeline, gfx::pipeline_handle> m_pipelines;
 
   VulkanUploader m_uploader;

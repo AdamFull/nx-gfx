@@ -85,6 +85,8 @@ struct compute_pipeline_desc {
   u32 group_size[3] = {0, 0, 0};
 };
 
+/// Any thread, as resources are: a large module can keep a driver busy long
+/// enough to belong off the frame.
 [[nodiscard]] shader_handle create_shader(device &dev, const shader_desc &desc);
 void destroy_shader(device &dev, shader_handle shader) noexcept;
 [[nodiscard]] const shader_reflection &

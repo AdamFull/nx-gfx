@@ -47,9 +47,9 @@ below its largest (Mali has 4 but not 2). Pick a count with
 
 Threading is stated per function in the headers. In short: the owner thread
 makes and frees the device and swapchains, begins and ends frames and
-publishes pipelines; any thread creates and destroys resources, asks for
-bindless indices, maps, uploads and compiles pipelines; a `command_list` has
-one recorder at a time.
+publishes pipelines; any thread creates and destroys resources and shaders,
+asks for bindless indices, maps, uploads and compiles pipelines; a
+`command_list` has one recorder at a time.
 
 ## Vulkan routes
 

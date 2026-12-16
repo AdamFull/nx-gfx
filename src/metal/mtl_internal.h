@@ -262,7 +262,7 @@ struct MetalDeviceState {
   nx::sync_slot_map<MetalBuffer, gfx::buffer_handle> buffers;
   nx::slot_map<MetalSampler, gfx::sampler_handle> samplers;
   nx::slot_map<MetalHeap, gfx::heap_handle> heaps;
-  nx::slot_map<MetalShader, gfx::shader_handle> shaders;
+  nx::sync_slot_map<MetalShader, gfx::shader_handle> shaders;
   nx::sync_slot_map<MetalPipeline, gfx::pipeline_handle> pipelines;
 
   /// A resource freed during frame N stays alive - handle and bindless slot
