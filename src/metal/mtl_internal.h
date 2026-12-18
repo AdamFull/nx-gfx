@@ -170,6 +170,8 @@ struct MetalContextSlot {
   bool fence_written = false;
   /// Set while the slot holds a command buffer that end_frame must commit.
   bool in_use = false;
+  /// The last upload batch this command buffer waits for.
+  u64 uploads_waited = 0;
 };
 
 /// Much smaller than the Vulkan uploader because uploads share the frame's queue and are committed
@@ -198,6 +200,8 @@ struct MetalUploadState {
     nx::vector<Staging> staging;
   };
 
+  /// Any thread uploads; everything here but `completed` is under it.
+  nx::mutex lock;
   id<MTLCommandBuffer> batch = nil;
   id<MTLBlitCommandEncoder> blit = nil;
   /// The batch is its own command buffer, so it needs its own fence
@@ -378,5 +382,8 @@ void collect_garbage(MetalDeviceState &state, u64 completed_frame);
 void uploader_shutdown(MetalDeviceState &state) noexcept;
 /// Returns staging borrowed by batches the GPU has finished with.
 void uploader_reclaim(MetalDeviceState &state) noexcept;
+/// Submits any open upload batch and makes the slot's command buffer wait for
+/// every batch submitted so far. Call it outside an encoder.
+void wait_new_uploads(MetalDeviceState &state, MetalContextSlot &slot) noexcept;
 
 }

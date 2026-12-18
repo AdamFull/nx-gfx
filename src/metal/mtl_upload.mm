@@ -193,26 +193,7 @@ bool record_texture_copies(MetalDeviceState &state, const MetalTexture &texture,
   return true;
 }
 
-}
-
-void uploader_shutdown(MetalDeviceState &state) noexcept {
-  MetalUploadState &up = state.upload;
-
-  if (up.blit != nil)
-    (void)submit_batch(state);
-
-  @autoreleasepool {
-    for (MetalUploadState::InFlight &batch : up.in_flight)
-      batch.staging.clear();
-    up.in_flight.clear();
-    up.batch_staging.clear();
-    up.free_staging.clear();
-    up.blit = nil;
-    up.batch = nil;
-  }
-}
-
-void uploader_reclaim(MetalDeviceState &state) noexcept {
+void reclaim_locked(MetalDeviceState &state) noexcept {
   MetalUploadState &up = state.upload;
   const u64 completed = up.completed.load(std::memory_order_acquire);
 
@@ -246,6 +227,66 @@ void uploader_reclaim(MetalDeviceState &state) noexcept {
   }
 }
 
+void wait_for_value(MetalDeviceState &state, const u64 value) noexcept {
+  MetalUploadState &up = state.upload;
+  if (up.completed.load(std::memory_order_acquire) >= value)
+    return;
+
+  @autoreleasepool {
+    nx::vector<id<MTLCommandBuffer>> pending;
+    {
+      const nx::scoped_lock<nx::mutex> held(up.lock);
+      for (const MetalUploadState::InFlight &batch : up.in_flight)
+        if (batch.value <= value && batch.cmd != nil)
+          pending.push_back(batch.cmd);
+    }
+    for (id<MTLCommandBuffer> cmd : pending)
+      [cmd waitUntilCompleted];
+  }
+
+  while (up.completed.load(std::memory_order_acquire) < value)
+    nx::this_thread::yield();
+
+  uploader_reclaim(state);
+}
+
+}
+
+void uploader_shutdown(MetalDeviceState &state) noexcept {
+  MetalUploadState &up = state.upload;
+  const nx::scoped_lock<nx::mutex> held(up.lock);
+
+  if (up.blit != nil)
+    (void)submit_batch(state);
+
+  @autoreleasepool {
+    for (MetalUploadState::InFlight &batch : up.in_flight)
+      batch.staging.clear();
+    up.in_flight.clear();
+    up.batch_staging.clear();
+    up.free_staging.clear();
+    up.blit = nil;
+    up.batch = nil;
+  }
+}
+
+void uploader_reclaim(MetalDeviceState &state) noexcept {
+  const nx::scoped_lock<nx::mutex> held(state.upload.lock);
+  reclaim_locked(state);
+}
+
+void wait_new_uploads(MetalDeviceState &state,
+                      MetalContextSlot &slot) noexcept {
+  MetalUploadState &up = state.upload;
+  const nx::scoped_lock<nx::mutex> held(up.lock);
+  if (up.blit != nil)
+    (void)submit_batch(state);
+  if (up.submitted <= slot.uploads_waited || slot.cmd == nil)
+    return;
+  [slot.cmd encodeWaitForEvent:state.upload_event value:up.submitted];
+  slot.uploads_waited = up.submitted;
+}
+
 gfx::upload_ticket MetalUploader::upload_texture(const gfx::texture_handle handle,
                                            const std::span<const u8> src,
                                            const std::span<const gfx::image_subresource> layout,
@@ -260,6 +301,7 @@ gfx::upload_ticket MetalUploader::upload_texture(const gfx::texture_handle handl
     return gfx::upload_ticket::failure();
   }
 
+  const nx::scoped_lock<nx::mutex> held(m_state->upload.lock);
   if (!ensure_batch(*m_state))
     return gfx::upload_ticket::failure();
 
@@ -304,10 +346,11 @@ gfx::upload_ticket MetalUploader::upload_buffer(const gfx::buffer_handle handle,
     return gfx::upload_ticket::failure();
   }
 
+  MetalUploadState &up = m_state->upload;
+  const nx::scoped_lock<nx::mutex> held(up.lock);
   if (!ensure_batch(*m_state))
     return gfx::upload_ticket::failure();
 
-  MetalUploadState &up = m_state->upload;
   Staging staging = acquire_staging(*m_state, src.size());
   if (staging.buffer == nil)
     return gfx::upload_ticket::failure();
@@ -341,10 +384,11 @@ gfx::upload_ticket MetalUploader::clear_buffer(const gfx::buffer_handle handle,
     nx::loge(log_rhi, "clear_buffer: buffer has no copy-destination usage");
     return gfx::upload_ticket::failure();
   }
+  MetalUploadState &up = m_state->upload;
+  const nx::scoped_lock<nx::mutex> held(up.lock);
   if (!ensure_batch(*m_state))
     return gfx::upload_ticket::failure();
 
-  MetalUploadState &up = m_state->upload;
   [up.blit fillBuffer:buffer->buffer
                 range:NSMakeRange(0, nx::cast<NSUInteger>(buffer->size))
                 value:0];
@@ -380,6 +424,7 @@ gfx::readback_result MetalUploader::read_buffer(const gfx::buffer_handle handle,
   }
 
   MetalUploadState &up = m_state->upload;
+  const nx::scoped_lock<nx::mutex> held(up.lock);
   Staging staging = acquire_staging(*m_state, size, /*host_read=*/true);
   if (staging.buffer == nil)
     return {};
@@ -434,6 +479,7 @@ gfx::readback_result MetalUploader::read_texture(const gfx::texture_handle handl
     return {};
 
   MetalUploadState &up = m_state->upload;
+  const nx::scoped_lock<nx::mutex> held(up.lock);
   Staging staging = acquire_staging(*m_state, size, /*host_read=*/true);
   if (staging.buffer == nil)
     return {};
@@ -473,7 +519,8 @@ gfx::uploader_stats MetalUploader::stats() const noexcept {
   if (m_state == nullptr)
     return {};
 
-  const MetalUploadState &up = m_state->upload;
+  MetalUploadState &up = m_state->upload;
+  const nx::scoped_lock<nx::mutex> held(up.lock);
   gfx::uploader_stats out;
   out.total_submits = up.submitted;
   out.completed_submits = up.completed.load(std::memory_order_acquire);
@@ -488,36 +535,16 @@ gfx::uploader_stats MetalUploader::stats() const noexcept {
   return out;
 }
 
-namespace {
-
-void wait_for_value(MetalDeviceState &state, const u64 value) noexcept {
-  MetalUploadState &up = state.upload;
-  if (up.completed.load(std::memory_order_acquire) >= value)
-    return;
-
-  @autoreleasepool {
-    for (const MetalUploadState::InFlight &batch : up.in_flight) {
-      if (batch.value <= value && batch.cmd != nil)
-        [batch.cmd waitUntilCompleted];
-    }
-  }
-
-  while (up.completed.load(std::memory_order_acquire) < value)
-    nx::this_thread::yield();
-
-  uploader_reclaim(state);
-}
-
-}
-
 void MetalUploader::wait(const gfx::upload_ticket ticket) noexcept {
   if (m_state == nullptr || !ticket.valid() || is_complete(ticket))
     return;
 
-  MetalUploadState &up = m_state->upload;
-  if (ticket.value > up.submitted && up.blit != nil)
-    (void)submit_batch(*m_state);
-
+  {
+    MetalUploadState &up = m_state->upload;
+    const nx::scoped_lock<nx::mutex> held(up.lock);
+    if (ticket.value > up.submitted && up.blit != nil)
+      (void)submit_batch(*m_state);
+  }
   wait_for_value(*m_state, ticket.value);
 }
 
@@ -525,8 +552,12 @@ void MetalUploader::flush() noexcept {
   if (m_state == nullptr)
     return;
 
-  MetalUploadState &up = m_state->upload;
-  const u64 value = up.blit != nil ? submit_batch(*m_state) : up.submitted;
+  u64 value = 0;
+  {
+    MetalUploadState &up = m_state->upload;
+    const nx::scoped_lock<nx::mutex> held(up.lock);
+    value = up.blit != nil ? submit_batch(*m_state) : up.submitted;
+  }
   if (value == 0)
     return;
 
@@ -538,6 +569,7 @@ void MetalUploader::flush_batch() noexcept {
     return;
 
   MetalUploadState &up = m_state->upload;
+  const nx::scoped_lock<nx::mutex> held(up.lock);
   if (up.blit != nil)
     (void)submit_batch(*m_state);
 }

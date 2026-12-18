@@ -449,9 +449,7 @@ bool MetalDevice::begin_frame(MetalCommandContext &out_context) {
     slot.in_use = true;
 
     begin_command_buffer(slot);
-    if (s->upload.submitted > 0) {
-      [slot.cmd encodeWaitForEvent:s->upload_event value:s->upload.submitted];
-    }
+    wait_new_uploads(*s, slot);
   }
 
   s->acquired.clear();
@@ -619,9 +617,7 @@ bool MetalDevice::begin_headless_frame(MetalCommandContext &out_context) {
     slot.in_use = true;
 
     begin_command_buffer(slot);
-    if (s->upload.submitted > 0) {
-      [slot.cmd encodeWaitForEvent:s->upload_event value:s->upload.submitted];
-    }
+    wait_new_uploads(*s, slot);
   }
 
   s->frame_active = true;
@@ -1237,6 +1233,7 @@ bool MetalCommandContext::copy_texture_to_buffer(
     return false;
 
   @autoreleasepool {
+    wait_new_uploads(*m_state, slot);
     id<MTLBlitCommandEncoder> blit = [slot.cmd blitCommandEncoder];
     if (blit == nil)
       return false;
@@ -1278,6 +1275,7 @@ bool MetalCommandContext::copy_buffer(const gfx::buffer_handle source_handle,
     return false;
 
   @autoreleasepool {
+    wait_new_uploads(*m_state, slot);
     id<MTLBlitCommandEncoder> blit = [slot.cmd blitCommandEncoder];
     if (blit == nil)
       return false;
@@ -1403,6 +1401,7 @@ void MetalCommandContext::begin_render_pass(const gfx::render_pass_desc &desc) {
       return;
     }
 
+    wait_new_uploads(*m_state, ctx_slot());
     ctx_slot().encoder = [ctx_slot().cmd renderCommandEncoderWithDescriptor:pass];
     if (ctx_slot().encoder == nil) {
       nx::loge(log_rhi, "begin_render_pass('{}'): encoder creation failed",
@@ -1460,6 +1459,7 @@ void MetalCommandContext::begin_compute_pass(const nx::string_view name) {
   }
 
   @autoreleasepool {
+    wait_new_uploads(*m_state, ctx_slot());
     ctx_slot().compute_encoder = [ctx_slot().cmd
         computeCommandEncoderWithDispatchType:MTLDispatchTypeSerial];
     if (ctx_slot().compute_encoder == nil) {
