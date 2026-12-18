@@ -35,9 +35,9 @@ namespace nx::gfx::detail {
 
 class VulkanDevice;
 
-/// Which queue family owns an image, as far as the uploader's dedicated-
-/// transfer path is concerned.
-enum class ImageOwner : u8 {
+/// Which queue family owns a texture or buffer, as far as the uploader's
+/// dedicated-transfer path is concerned.
+enum class QueueOwner : u8 {
   Unknown,
   Copy,
   Graphics,
@@ -75,7 +75,7 @@ struct VulkanTexture {
   VkImageUsageFlags image_usage = 0;
   VkImageCreateFlags image_flags = 0;
   gfx::resource_state state = gfx::resource_state::Undefined;
-  ImageOwner owner = ImageOwner::Unknown;
+  QueueOwner owner = QueueOwner::Unknown;
   bool owns_image = true;
   /// A wrapped image's owner, called once the device is done with it.
   void (*release)(void *user, VkImage image) noexcept = nullptr;
@@ -97,6 +97,7 @@ struct VulkanBuffer {
   void *mapped = nullptr;
   u64 size = 0;
   gfx::buffer_usage_flags usage = gfx::buffer_usage::None;
+  QueueOwner owner = QueueOwner::Unknown;
 };
 
 struct VulkanAccelerationStructure {

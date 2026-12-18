@@ -99,7 +99,8 @@ struct uploader_stats {
 };
 
 // Any thread. Staging, the copy queue and queue-family transfers are the
-// device's; a frame waits on what was uploaded before it began.
+// device's; a frame waits on what was uploaded before it began, and an upload
+// into what earlier frames use lands after them.
 [[nodiscard]] upload_ticket
 upload_texture(device &dev, texture_handle texture, std::span<const u8> src,
                std::span<const image_subresource> layout,

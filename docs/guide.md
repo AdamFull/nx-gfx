@@ -358,7 +358,10 @@ image starts undrawn. Without holds a replacement swaps at once.
 `upload_texture`, `upload_buffer` and `clear_buffer` go through the device's
 copy queue (or the graphics queue where there is none) and return an
 `upload_ticket`; `upload_complete`, `wait_upload` and `wait_uploads` observe
-them, and `upload_stats` counts the work. `flush_uploads` pushes queued
+them, and `upload_stats` counts the work. Where the copy queue is a family of
+its own, an upload into a texture or buffer it has already handed to the
+frames is recorded into the next frame instead, behind the frames that use
+it, and its ticket is complete at once. `flush_uploads` pushes queued
 uploads for a device that runs no frames. `read_buffer` and `read_texture`
 read back after the frames submitted before them, so a readback sees what
 those frames and the client queues they wait on wrote; where the copy queue

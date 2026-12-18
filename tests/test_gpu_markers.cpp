@@ -568,19 +568,22 @@ TEST_CASE("gpu markers: copies come round again, and too many at once are "
     SKIP("no copy queue of its own");
   gfx::set_gpu_markers(device, true);
   run_and_read(device, [](gfx::command_list &) {});
-  const gfx::buffer_handle buffer =
-      gfx::create_buffer(device, {.name = "marker copies",
-                                  .size = 16,
-                                  .usage = gfx::buffer_usage::CopyDst |
-                                           gfx::buffer_usage::Storage});
-  REQUIRE(buffer.valid());
   const u8 bytes[16] = {};
+  // A fresh buffer each round: once a frame owns one, its uploads are the
+  // frame's to run.
   const auto copies = [&](const u32 count) {
+    const gfx::buffer_handle buffer =
+        gfx::create_buffer(device, {.name = "marker copies",
+                                    .size = 16,
+                                    .usage = gfx::buffer_usage::CopyDst |
+                                             gfx::buffer_usage::Storage});
+    REQUIRE(buffer.valid());
     for (u32 i = 0; i < count; ++i)
       REQUIRE(gfx::upload_buffer(device, buffer, 0, bytes).ok());
     run_and_read(device, [](gfx::command_list &) {});
     gfx::wait_idle(device);
     run_and_read(device, [](gfx::command_list &) {});
+    gfx::destroy_buffer(device, buffer);
   };
   const auto copies_read = [&] {
     nx::vector<gfx::gpu_marker> out;
@@ -604,7 +607,6 @@ TEST_CASE("gpu markers: copies come round again, and too many at once are "
   CHECK(copies_read() == 256);
   CHECK(gfx::gpu_markers_stats(device).groups_dropped == 44);
 
-  gfx::destroy_buffer(device, buffer);
   gfx::set_gpu_markers(device, false);
 }
 

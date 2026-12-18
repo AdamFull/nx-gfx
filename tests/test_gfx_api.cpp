@@ -3,6 +3,7 @@
 #include "framework/nxtest.h"
 #include "owned_device.h"
 #include "pipeline_test_utils.h"
+#include "validation_errors.h"
 
 #include "nx/gfx/bindless.h"
 #include "nx/gfx/commands.h"
@@ -460,6 +461,77 @@ TEST_CASE("gfx: uploads that overrun the staging ring wait for it and land") {
     CHECK(std::memcmp(read.data, patterns[i].data(), bytes) == 0);
     gfx::destroy_buffer(dev, buffers[i]);
   }
+}
+
+TEST_CASE("gfx: an upload into a buffer a frame still reads waits for that "
+          "frame") {
+  nx::gfx::test::OwnedDevice dev;
+  if (!dev.init({.application_name = "nx gfx tests"}))
+    SKIP_NO_DEVICE();
+
+  const std::vector<u8> first = pattern(64 << 10, 7);
+  const std::vector<u8> second = pattern(64 << 10, 201);
+  const gfx::buffer_handle source = source_buffer(dev, first);
+  const gfx::buffer_handle before = readback_buffer(dev, first.size());
+  const gfx::buffer_handle after = readback_buffer(dev, first.size());
+  // Keeps the frame busy long past the copy queue's turn before it reads.
+  constexpr u64 BUSY_BYTES = 256ull << 20;
+  const gfx::buffer_desc busy_desc{.name = "busy",
+                                   .size = BUSY_BYTES,
+                                   .usage = gfx::buffer_usage::CopySrc |
+                                            gfx::buffer_usage::CopyDst};
+  const gfx::buffer_handle busy_from = gfx::create_buffer(dev, busy_desc);
+  const gfx::buffer_handle busy_to = gfx::create_buffer(dev, busy_desc);
+  REQUIRE(source.valid());
+  REQUIRE(before.valid());
+  REQUIRE(after.valid());
+  REQUIRE(busy_from.valid());
+  REQUIRE(busy_to.valid());
+
+  nx::gfx::test::ValidationErrors *const errors =
+      nx::allocate<nx::gfx::test::ValidationErrors>();
+  nx::log::add_sink(errors);
+  const gfx::buffer_barrier to_copy[] = {
+      {.buffer = before, .to = gfx::resource_state::CopyDst},
+      {.buffer = after, .to = gfx::resource_state::CopyDst},
+      {.buffer = busy_from, .to = gfx::resource_state::CopySrc},
+      {.buffer = busy_to, .to = gfx::resource_state::CopyDst}};
+  const gfx::buffer_barrier busy_done{.buffer = busy_to,
+                                      .to = gfx::resource_state::CopySrc};
+  gfx::command_list *cmd = gfx::begin_frame(dev);
+  REQUIRE(cmd != nullptr);
+  gfx::barrier(*cmd, nullptr, 0, to_copy, 4);
+  CHECK(gfx::copy_buffer(*cmd, busy_from, 0, busy_to, 0, BUSY_BYTES));
+  gfx::barrier(*cmd, nullptr, 0, &busy_done, 1);
+  CHECK(gfx::copy_buffer(*cmd, source, 0, before, 0, first.size()));
+  REQUIRE(gfx::end_frame(dev));
+
+  // A frame that waits for nothing: it is still reading the source when the
+  // upload below is made.
+  const gfx::upload_ticket rewrite =
+      gfx::upload_buffer(dev, source, 0, second, gfx::resource_state::CopySrc);
+  cmd = gfx::begin_frame(dev);
+  REQUIRE(cmd != nullptr);
+  CHECK(gfx::copy_buffer(*cmd, source, 0, after, 0, second.size()));
+  REQUIRE(gfx::end_frame(dev));
+  gfx::wait_upload(dev, rewrite);
+  gfx::wait_idle(dev);
+
+  gfx::invalidate_buffer(dev, before);
+  gfx::invalidate_buffer(dev, after);
+  CHECK(std::memcmp(gfx::buffer_mapped(dev, before), first.data(),
+                    first.size()) == 0);
+  CHECK(std::memcmp(gfx::buffer_mapped(dev, after), second.data(),
+                    second.size()) == 0);
+  nx::log::flush();
+  CHECK(errors->count() == 0u);
+  nx::log::remove_sink(errors);
+
+  gfx::destroy_buffer(dev, busy_to);
+  gfx::destroy_buffer(dev, busy_from);
+  gfx::destroy_buffer(dev, after);
+  gfx::destroy_buffer(dev, before);
+  gfx::destroy_buffer(dev, source);
 }
 
 TEST_CASE("gfx: a headless frame's list copies one buffer into another") {

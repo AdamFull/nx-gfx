@@ -165,6 +165,7 @@ void VulkanUploader::shutdown() noexcept {
   m_buffer_acquires.clear();
   m_buffer_releases.clear();
   m_graphics_copies.clear();
+  m_graphics_buffer_writes.clear();
   m_graphics_hold = 0;
   m_vk = VK_NULL_HANDLE;
 }
@@ -319,7 +320,7 @@ void VulkanUploader::submit_graphics_read(const VkCommandBuffer cmd,
 }
 
 bool VulkanUploader::read_on_graphics(const VulkanTexture &texture) const {
-  return needs_ownership_transfer() && texture.owner != ImageOwner::Copy;
+  return needs_ownership_transfer() && texture.owner != QueueOwner::Copy;
 }
 
 bool VulkanUploader::read_on_graphics(const VkBuffer buffer, const u64 offset,
@@ -577,7 +578,7 @@ gfx::upload_ticket VulkanUploader::try_upload_texture(
   // The copy queue cannot write an image the graphics family owns: keeping the
   // untouched parts - the whole point of a partial upload - would need an
   // acquire, and its matching release can only come from a graphics submit.
-  const bool on_graphics = qfot && tex->owner == ImageOwner::Graphics;
+  const bool on_graphics = qfot && tex->owner == QueueOwner::Graphics;
 
   u64 staging_size = 0;
   for (const gfx::image_subresource &sr : layout) {
@@ -672,15 +673,7 @@ gfx::upload_ticket VulkanUploader::try_upload_texture(
     for (const VkBufferImageCopy &copy : copies)
       pending->regions.push_back(copy);
 
-    // This is a lower bound - the frame that gets it is not known until
-    // replay_graphics_copies() - but it is enough to stop the ring reclaiming
-    // the bytes off the copy timeline alone.
-    const u64 hold = m_device->m_timeline_value + 1;
-    if (hold > m_graphics_hold)
-      m_graphics_hold = hold;
-    if (dedicated != nullptr)
-      dedicated->gfx_value = hold;
-
+    hold_for_next_frame(dedicated);
     tex->state = final_state;
     return {};
   }
@@ -729,7 +722,7 @@ gfx::upload_ticket VulkanUploader::try_upload_texture(
 
   if (qfot) {
     tex->state = gfx::resource_state::CopyDst;
-    tex->owner = ImageOwner::Copy;
+    tex->owner = QueueOwner::Copy;
     ImageRelease &release =
         pending_release(handle, tex->image, aspect, final_state);
     release.old_state = gfx::resource_state::CopyDst;
@@ -806,6 +799,19 @@ gfx::upload_ticket VulkanUploader::try_upload_buffer(
     return gfx::upload_ticket::failure();
   }
 
+  // The copy queue would write it with nothing ordering it after the frames
+  // that read it, and without taking it back from them.
+  const bool qfot = needs_ownership_transfer();
+  if (qfot && buf->owner == QueueOwner::Graphics) {
+    m_graphics_buffer_writes.push_back({handle,
+                                        buf->buffer,
+                                        staging_buf,
+                                        {base_offset, dst_offset, src.size()},
+                                        final_state});
+    hold_for_next_frame(dedicated);
+    return {};
+  }
+
   const VkCommandBuffer cmd = ensure_batch();
   if (cmd == VK_NULL_HANDLE) {
     nx::loge(log_up, "upload_buffer: no command batch to record into");
@@ -839,8 +845,8 @@ gfx::upload_ticket VulkanUploader::try_upload_buffer(
 
   m_device->vk().vkCmdCopyBuffer(cmd, staging_buf, buf->buffer, 1, &region);
 
-  const bool qfot = needs_ownership_transfer();
   if (qfot) {
+    buf->owner = QueueOwner::Copy;
     // Do not release ownership after every patch: a later upload in this batch
     // still belongs to the copy queue. record_releases() emits one hand-off
     // after all copies have been recorded.
@@ -886,6 +892,13 @@ VulkanUploader::clear_buffer(const gfx::buffer_handle handle,
     return gfx::upload_ticket::failure();
   }
 
+  const bool qfot = needs_ownership_transfer();
+  if (qfot && buf->owner == QueueOwner::Graphics) {
+    m_graphics_buffer_writes.push_back(
+        {handle, buf->buffer, VK_NULL_HANDLE, {0, 0, buf->size}, final_state});
+    return {};
+  }
+
   const VkCommandBuffer cmd = ensure_batch();
   if (cmd == VK_NULL_HANDLE) {
     nx::loge(log_up, "clear_buffer: no command batch to record into");
@@ -913,8 +926,8 @@ VulkanUploader::clear_buffer(const gfx::buffer_handle handle,
 
   m_device->vk().vkCmdFillBuffer(cmd, buf->buffer, 0, VK_WHOLE_SIZE, 0);
 
-  const bool qfot = needs_ownership_transfer();
   if (qfot) {
+    buf->owner = QueueOwner::Copy;
     (void)pending_release(handle, buf->buffer, 0, buf->size, final_state);
   } else {
     const VkStateInfo fin = m_device->state_info(final_state);
@@ -1092,11 +1105,11 @@ VulkanUploader::read_texture(const gfx::texture_handle handle, const u32 mip,
     if (pending.image == tex->image)
       pending.old_state = gfx::resource_state::CopySrc;
   if (on_graphics)
-    tex->owner = ImageOwner::Graphics;
+    tex->owner = QueueOwner::Graphics;
   // Anything graphics does with it afterwards needs an acquire, and the only
   // barrier that can pair with one is the release the next frame hand-off emits
   // - so book it now rather than leaving the image stranded on this queue.
-  if (qfot && tex->owner == ImageOwner::Copy) {
+  if (qfot && tex->owner == QueueOwner::Copy) {
     ImageRelease &release = pending_release(handle, tex->image, aspect,
                                             gfx::resource_state::CopySrc);
     release.old_state = gfx::resource_state::CopySrc;
@@ -1250,12 +1263,12 @@ void VulkanUploader::record_releases() {
     m_image_acquires.push_back(
         {release.image, release.aspect, from.layout, release.new_state});
     tex->state = release.new_state;
-    tex->owner = ImageOwner::Graphics;
+    tex->owner = QueueOwner::Graphics;
   }
 
   nx::small_vector<VkBufferMemoryBarrier2, 16> buffer_barriers;
   for (const BufferRelease &release : m_buffer_releases) {
-    const VulkanBuffer *buf = m_device->m_buffers.try_get(release.handle);
+    VulkanBuffer *const buf = m_device->m_buffers.try_get(release.handle);
     if (buf == nullptr || buf->buffer != release.buffer)
       continue;
 
@@ -1273,6 +1286,7 @@ void VulkanUploader::record_releases() {
 
     m_buffer_acquires.push_back(
         {release.buffer, release.offset, release.size, release.new_state});
+    buf->owner = QueueOwner::Graphics;
   }
 
   if (!barriers.empty() || !buffer_barriers.empty()) {
@@ -1290,8 +1304,19 @@ void VulkanUploader::record_releases() {
     m_pending_wait = m_batch_value;
 }
 
+void VulkanUploader::hold_for_next_frame(Chunk *const dedicated) noexcept {
+  // A lower bound - the frame that gets it is not known until
+  // replay_graphics_copies() - but enough to stop the ring reclaiming the
+  // bytes off the copy timeline alone.
+  const u64 hold = m_device->m_timeline_value + 1;
+  if (hold > m_graphics_hold)
+    m_graphics_hold = hold;
+  if (dedicated != nullptr)
+    dedicated->gfx_value = hold;
+}
+
 void VulkanUploader::replay_graphics_copies(const VkCommandBuffer cmd) {
-  if (m_graphics_copies.empty())
+  if (m_graphics_copies.empty() && m_graphics_buffer_writes.empty())
     return;
 
   // Raise the hold to the frame about to be recorded and carry it to everything
@@ -1361,6 +1386,7 @@ void VulkanUploader::replay_graphics_copies(const VkCommandBuffer cmd) {
     dep.pImageMemoryBarriers = post.data();
     m_device->vk().vkCmdPipelineBarrier2KHR(cmd, &dep);
   }
+  replay_buffer_writes(cmd);
 
   if (m_markers.empty() || m_markers.back().head != m_ring_head)
     m_markers.push_back({m_ring_head, m_value, m_graphics_hold});
@@ -1368,7 +1394,81 @@ void VulkanUploader::replay_graphics_copies(const VkCommandBuffer cmd) {
     m_markers.back().gfx_value = m_graphics_hold;
 
   m_graphics_copies.clear();
+  m_graphics_buffer_writes.clear();
   m_graphics_hold = 0;
+}
+
+void VulkanUploader::replay_buffer_writes(const VkCommandBuffer cmd) {
+  nx::small_vector<const GraphicsBufferWrite *, 8> live;
+  for (const GraphicsBufferWrite &write : m_graphics_buffer_writes) {
+    const VulkanBuffer *const buf = m_device->m_buffers.try_get(write.handle);
+    if (buf != nullptr && buf->buffer == write.buffer)
+      live.push_back(&write);
+  }
+  if (live.empty())
+    return;
+
+  // Reaches back over every graphics submit before this one, which is what
+  // keeps an earlier frame's reads and writes off these bytes.
+  VkMemoryBarrier2 order{VK_STRUCTURE_TYPE_MEMORY_BARRIER_2};
+  order.srcStageMask = VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT;
+  order.srcAccessMask = to_memory_access(VK_ACCESS_2_MEMORY_WRITE_BIT);
+  order.dstStageMask = VK_PIPELINE_STAGE_2_ALL_TRANSFER_BIT;
+  order.dstAccessMask = to_memory_access(VK_ACCESS_2_TRANSFER_WRITE_BIT);
+  VkDependencyInfo order_dep{VK_STRUCTURE_TYPE_DEPENDENCY_INFO};
+  order_dep.memoryBarrierCount = 1;
+  order_dep.pMemoryBarriers = &order;
+  m_device->vk().vkCmdPipelineBarrier2KHR(cmd, &order_dep);
+
+  VkMemoryBarrier2 in_turn{VK_STRUCTURE_TYPE_MEMORY_BARRIER_2};
+  in_turn.srcStageMask = VK_PIPELINE_STAGE_2_ALL_TRANSFER_BIT;
+  in_turn.srcAccessMask = to_memory_access(VK_ACCESS_2_TRANSFER_WRITE_BIT);
+  in_turn.dstStageMask = VK_PIPELINE_STAGE_2_ALL_TRANSFER_BIT;
+  in_turn.dstAccessMask = to_memory_access(VK_ACCESS_2_TRANSFER_WRITE_BIT);
+  VkDependencyInfo in_turn_dep{VK_STRUCTURE_TYPE_DEPENDENCY_INFO};
+  in_turn_dep.memoryBarrierCount = 1;
+  in_turn_dep.pMemoryBarriers = &in_turn;
+
+  nx::small_vector<VkBufferMemoryBarrier2, 8> after;
+  usize since = 0;
+  for (usize i = 0; i < live.size(); ++i) {
+    const GraphicsBufferWrite &write = *live[i];
+    const u64 begin = write.region.dstOffset;
+    const u64 end = begin + write.region.size;
+    for (usize j = since; j < i; ++j) {
+      const VkBufferCopy &earlier = live[j]->region;
+      if (live[j]->buffer == write.buffer &&
+          begin < earlier.dstOffset + earlier.size && earlier.dstOffset < end) {
+        m_device->vk().vkCmdPipelineBarrier2KHR(cmd, &in_turn_dep);
+        since = i;
+        break;
+      }
+    }
+
+    if (write.staging != VK_NULL_HANDLE)
+      m_device->vk().vkCmdCopyBuffer(cmd, write.staging, write.buffer, 1,
+                                     &write.region);
+    else
+      m_device->vk().vkCmdFillBuffer(cmd, write.buffer, 0, VK_WHOLE_SIZE, 0);
+
+    const VkStateInfo to = m_device->state_info(write.new_state);
+    VkBufferMemoryBarrier2 out{VK_STRUCTURE_TYPE_BUFFER_MEMORY_BARRIER_2};
+    out.srcStageMask = VK_PIPELINE_STAGE_2_ALL_TRANSFER_BIT;
+    out.srcAccessMask = to_memory_access(VK_ACCESS_2_TRANSFER_WRITE_BIT);
+    out.dstStageMask = to.stage;
+    out.dstAccessMask = to_memory_access(to.access);
+    out.srcQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
+    out.dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
+    out.buffer = write.buffer;
+    out.offset = begin;
+    out.size = write.region.size;
+    after.push_back(out);
+  }
+
+  VkDependencyInfo after_dep{VK_STRUCTURE_TYPE_DEPENDENCY_INFO};
+  after_dep.bufferMemoryBarrierCount = nx::cast<u32>(after.size());
+  after_dep.pBufferMemoryBarriers = after.data();
+  m_device->vk().vkCmdPipelineBarrier2KHR(cmd, &after_dep);
 }
 
 u64 VulkanUploader::record_acquires(const VkCommandBuffer graphics_cmd) {
@@ -1379,7 +1479,8 @@ u64 VulkanUploader::record_acquires(const VkCommandBuffer graphics_cmd) {
   // had not been submitted. Fold any such upload into this hand-off.
   record_releases();
   flush_locked();
-  if (m_pending_wait == 0 && m_graphics_copies.empty())
+  if (m_pending_wait == 0 && m_graphics_copies.empty() &&
+      m_graphics_buffer_writes.empty())
     return 0;
 
   nx::small_vector<VkImageMemoryBarrier2, 32> images;

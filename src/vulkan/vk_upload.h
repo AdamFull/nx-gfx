@@ -131,6 +131,15 @@ private:
     VkBuffer buffer = VK_NULL_HANDLE;
     nx::small_vector<VkBufferImageCopy, 4> regions;
   };
+  /// A write into a buffer the graphics family owns, for the next frame as a
+  /// GraphicsCopy is; without staging it fills the buffer with zeros.
+  struct GraphicsBufferWrite {
+    gfx::buffer_handle handle;
+    VkBuffer buffer = VK_NULL_HANDLE;
+    VkBuffer staging = VK_NULL_HANDLE;
+    VkBufferCopy region{};
+    gfx::resource_state new_state = gfx::resource_state::ShaderReadOnly;
+  };
   struct BufferAcquire {
     VkBuffer buffer = VK_NULL_HANDLE;
     u64 offset = 0;
@@ -199,8 +208,12 @@ private:
   /// Emits the copy-side half of the hand-off into the open batch and turns
   /// each record into the acquire record_acquires() will emit.
   void record_releases();
+  /// Keeps staging an upload deferred to the next frame reads from reclaimed
+  /// until that frame has run.
+  void hold_for_next_frame(Chunk *dedicated) noexcept;
   /// Replays the copies that must run on the graphics queue into @p cmd.
   void replay_graphics_copies(VkCommandBuffer cmd);
+  void replay_buffer_writes(VkCommandBuffer cmd);
 
   VulkanDevice *m_device = nullptr;
   /// Upload recording is fed by the update thread while frame hand-off and
@@ -252,6 +265,7 @@ private:
   nx::small_vector<BufferAcquire, 16> m_buffer_acquires;
   nx::small_vector<BufferRelease, 16> m_buffer_releases;
   nx::small_vector<GraphicsCopy, 8> m_graphics_copies;
+  nx::small_vector<GraphicsBufferWrite, 8> m_graphics_buffer_writes;
   u64 m_pending_wait = 0;
   /// Device-timeline value the frame that will replay m_graphics_copies is
   /// going to signal. Every ring marker pushed while copies are pending carries
