@@ -226,7 +226,8 @@ bool MetalDevice::resize_swapchain(const gfx::swapchain_handle handle,
   if (sc->extent.width == width && sc->extent.height == height)
     return true;
 
-  wait_idle();
+  // No queue drain: the old offscreen image retires past its frames, and a
+  // layer's drawables already handed out keep their size.
   if (sc->offscreen) {
     destroy_texture(sc->backbuffer);
     const gfx::texture_handle image = create_texture({
