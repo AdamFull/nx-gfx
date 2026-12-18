@@ -1238,6 +1238,7 @@ bool MetalCommandContext::copy_texture_to_buffer(
     if (blit == nil)
       return false;
     blit.label = @"frame capture";
+    encoder_wait_fence(*m_state, slot, blit);
     [blit copyFromTexture:texture->texture
               sourceSlice:layer
               sourceLevel:mip
@@ -1247,6 +1248,7 @@ bool MetalCommandContext::copy_texture_to_buffer(
         destinationOffset:0
    destinationBytesPerRow:row_pitch
  destinationBytesPerImage:row_pitch * height];
+    encoder_update_fence(*m_state, slot, blit);
     [blit endEncoding];
   }
   return true;
@@ -1280,11 +1282,13 @@ bool MetalCommandContext::copy_buffer(const gfx::buffer_handle source_handle,
     if (blit == nil)
       return false;
     blit.label = @"buffer copy";
+    encoder_wait_fence(*m_state, slot, blit);
     [blit copyFromBuffer:source->buffer
              sourceOffset:source_offset
                  toBuffer:destination->buffer
         destinationOffset:destination_offset
                      size:size];
+    encoder_update_fence(*m_state, slot, blit);
     [blit endEncoding];
   }
   return true;
