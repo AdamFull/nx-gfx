@@ -424,7 +424,8 @@ DeviceRoutes VulkanDevice::probe_routes(const gfx::route_flags disabled,
   require(features.features.shaderStorageImageWriteWithoutFormat != 0,
           "formatless storage-image writes");
 
-  out.draw_indirect_count = out.core_12 || ext_draw_indirect_count;
+  out.draw_indirect_count =
+      out.core_12 ? features12.drawIndirectCount != 0 : ext_draw_indirect_count;
   out.mesh_shaders = ext_mesh_shader && mesh.meshShader && mesh.taskShader;
   out.buffer_int64_atomics = out.core_12 && features12.shaderBufferInt64Atomics;
   out.shader_float16 = out.core_12 && features12.shaderFloat16;

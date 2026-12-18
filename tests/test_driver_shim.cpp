@@ -136,6 +136,22 @@ private:
 
 } // namespace
 
+TEST_CASE("gfx driver shim: a Vulkan 1.2 device without drawIndirectCount "
+          "starts without the capability") {
+  nx::gfx::test::OwnedDevice loader;
+  if (!loader.init({.application_name = "nx driver shim loader"}))
+    SKIP_NO_DEVICE();
+  if (gfx::native(loader).api_version < VK_API_VERSION_1_2)
+    SKIP("the device predates Vulkan 1.2");
+  g_shim.no_draw_indirect_count = true;
+  g_shim.present_out_of_date = false;
+  nx::gfx::test::OwnedDevice device;
+  REQUIRE(init_shimmed(device, loader));
+  CHECK_FALSE(gfx::caps(device).draw_indirect_count);
+  REQUIRE(gfx::begin_headless_frame(device) != nullptr);
+  REQUIRE(gfx::end_headless_frame(device));
+}
+
 #if defined(_WIN32)
 TEST_CASE("gfx driver shim: a present the driver fails by its return value "
           "alone marks the swapchain stale") {
