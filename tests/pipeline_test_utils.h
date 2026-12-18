@@ -36,12 +36,7 @@ compile_pipeline(nx::gfx::device &device,
       nx::task_priority::Critical);
   if (!pending.valid())
     return {};
-  try {
-    nx::gfx::pipeline_job compiled = pending.get();
-    return nx::gfx::publish_pipeline(device, std::move(compiled));
-  } catch (...) {
-    return {};
-  }
+  return nx::gfx::publish_pipeline(device, pending.get());
 }
 
 [[nodiscard]] inline nx::gfx::pipeline_handle
@@ -53,12 +48,7 @@ compile_pipeline(nx::gfx::device &device,
       nx::task_priority::Critical);
   if (!pending.valid())
     return {};
-  try {
-    nx::gfx::pipeline_job compiled = pending.get();
-    return nx::gfx::publish_pipeline(device, std::move(compiled));
-  } catch (...) {
-    return {};
-  }
+  return nx::gfx::publish_pipeline(device, pending.get());
 }
 
 } // namespace nx::gfx::test
