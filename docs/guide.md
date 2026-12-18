@@ -425,7 +425,8 @@ is built or updated after it. Compaction takes a structure made
 (`create_compacted_size_pool`, reset before each write) once built, read back
 without waiting (`read_compacted_sizes`) frames later, and the structure
 copied compacted (`copy_acceleration_structure`) into one made that size.
-Destruction is deferred past submitted work and retirement holds.
+Destruction is deferred past submitted work, the frame being recorded, and
+retirement holds.
 
 ## The software BVH
 

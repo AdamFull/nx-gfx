@@ -1945,8 +1945,9 @@ void VulkanDevice::destroy_texture_now(VulkanTexture &texture) noexcept {
     texture.release(texture.release_user, texture.image);
 }
 
+// The next value, not the last: a frame being recorded may already name it.
 void VulkanDevice::retire(PendingDelete pending) noexcept {
-  pending.timeline_value = m_timeline_value;
+  pending.timeline_value = m_timeline_value + 1u;
   if (m_retire_hold > m_retire_released)
     pending.hold = m_retire_hold;
   m_pending_deletes.push_back(pending);

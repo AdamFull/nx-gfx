@@ -581,7 +581,7 @@ public:
   /// device: whatever is destroyed from now on outlives it, however idle the
   /// GPU is, until release_retirements() reaches @p serial. For a producer
   /// that runs ahead of rendering; without one, a deletion waits only for the
-  /// work already submitted.
+  /// work already submitted and the frame being recorded.
   void hold_retirements(u64 serial) noexcept;
   /// Frame work up to @p serial has been submitted, or dropped.
   void release_retirements(u64 serial) noexcept;

@@ -88,6 +88,21 @@ struct Foreign {
          gfx::end_headless_frame(device);
 }
 
+void signal(gfx::device &device, const VkSemaphore semaphore, const u64 value) {
+  const auto gdpa = reinterpret_cast<PFN_vkGetDeviceProcAddr>(
+      gfx::native(device).get_device_proc_addr);
+  const VkDevice vk = gfx::vk::logical_device(device);
+  PFN_vkVoidFunction found = gdpa(vk, "vkSignalSemaphore");
+  if (found == nullptr)
+    found = gdpa(vk, "vkSignalSemaphoreKHR");
+  REQUIRE(found != nullptr);
+  VkSemaphoreSignalInfo info{VK_STRUCTURE_TYPE_SEMAPHORE_SIGNAL_INFO};
+  info.semaphore = semaphore;
+  info.value = value;
+  REQUIRE(reinterpret_cast<PFN_vkSignalSemaphore>(found)(vk, &info) ==
+          VK_SUCCESS);
+}
+
 } // namespace
 
 TEST_CASE("gfx wrap: the device's queue families are distinct and include "
@@ -159,6 +174,43 @@ TEST_CASE("gfx wrap: an adopted image is drawn, read back, and handed back "
   CHECK(foreign.released_image == native.image);
   REQUIRE(run_frame(device));
   CHECK(foreign.released.load(std::memory_order_acquire) == 1u);
+}
+
+TEST_CASE("gfx wrap: an image destroyed while the frame naming it is "
+          "recorded outlives that frame") {
+  nx::gfx::test::OwnedDevice device;
+  if (!device.init({.application_name = "nx wrap tests"}))
+    SKIP_NO_DEVICE();
+  Foreign foreign;
+  REQUIRE(make_foreign(device, foreign));
+  const gfx::texture_handle texture = gfx::vk::wrap(device, wrapped(foreign));
+  REQUIRE(texture.valid());
+  const VkSemaphore client = gfx::vk::acquire_frame_wait(device);
+  REQUIRE(client != VK_NULL_HANDLE);
+
+  // Frames with nothing to present run ahead, and cannot finish before the
+  // client signals.
+  gfx::vk::wait_before_frame(device, {client, 1});
+  gfx::command_list *const cmd = gfx::begin_frame(device);
+  REQUIRE(cmd != nullptr);
+  gfx::barrier(*cmd,
+               gfx::texture_barrier{.texture = texture,
+                                    .from = gfx::resource_state::Undefined,
+                                    .to = gfx::resource_state::CopySrc});
+  gfx::destroy_texture(device, texture);
+  REQUIRE(gfx::end_frame(device));
+
+  REQUIRE(gfx::begin_frame(device) != nullptr);
+  CHECK(foreign.released.load(std::memory_order_acquire) == 0u);
+  REQUIRE(gfx::end_frame(device));
+
+  signal(device, client, 1);
+  for (u32 frame = 0;
+       frame < 16 && foreign.released.load(std::memory_order_acquire) == 0;
+       ++frame)
+    REQUIRE(run_frame(device));
+  CHECK(foreign.released.load(std::memory_order_acquire) == 1u);
+  gfx::vk::release_frame_wait(device, client);
 }
 
 TEST_CASE("gfx wrap: a device torn down with an adopted image hands it back") {
