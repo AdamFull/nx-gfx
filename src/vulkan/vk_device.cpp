@@ -503,9 +503,6 @@ bool VulkanDevice::create_instance(const gfx::device_desc &desc) {
   const auto vkEnumerateInstanceExtensionProperties =
       loader_entry<PFN_vkEnumerateInstanceExtensionProperties>(
           m_get_instance_proc_addr, "vkEnumerateInstanceExtensionProperties");
-  const auto vkEnumerateInstanceLayerProperties =
-      loader_entry<PFN_vkEnumerateInstanceLayerProperties>(
-          m_get_instance_proc_addr, "vkEnumerateInstanceLayerProperties");
   const auto vkCreateInstance = loader_entry<PFN_vkCreateInstance>(
       m_get_instance_proc_addr, "vkCreateInstance");
 
@@ -550,17 +547,26 @@ bool VulkanDevice::create_instance(const gfx::device_desc &desc) {
   if (const char *platform_ext = platform_surface_extension())
     extensions.push_back(platform_ext);
 
-  m_debug_utils = (desc.enable_validation ||
-                   desc.gpu_crash_mode != gfx::gpu_crash_mode::Disabled) &&
-                  has_extension(available, VK_EXT_DEBUG_UTILS_EXTENSION_NAME);
+#if NX_BUILD_SHIPPING
+  constexpr bool validation = false;
+#else
+  const bool validation = desc.enable_validation;
+#endif
+  m_debug_utils =
+      (validation || desc.gpu_crash_mode != gfx::gpu_crash_mode::Disabled) &&
+      has_extension(available, VK_EXT_DEBUG_UTILS_EXTENSION_NAME);
   if (m_debug_utils)
     extensions.push_back(VK_EXT_DEBUG_UTILS_EXTENSION_NAME);
 
+  nx::small_vector<const char *, 4> layers;
+#if !NX_BUILD_SHIPPING
   // The names point at this constant, not into the enumerated properties,
   // which end with the block that reads them.
   static constexpr const char *VALIDATION_LAYER = "VK_LAYER_KHRONOS_validation";
-  nx::small_vector<const char *, 4> layers;
-  if (desc.enable_validation) {
+  if (validation) {
+    const auto vkEnumerateInstanceLayerProperties =
+        loader_entry<PFN_vkEnumerateInstanceLayerProperties>(
+            m_get_instance_proc_addr, "vkEnumerateInstanceLayerProperties");
     u32 layer_count = 0;
     NX_VK_TRY(vkEnumerateInstanceLayerProperties(&layer_count, nullptr));
     nx::small_vector<VkLayerProperties, 32> available_layers(layer_count);
@@ -600,6 +606,7 @@ bool VulkanDevice::create_instance(const gfx::device_desc &desc) {
       }
     }
   }
+#endif
 
   gfx::native_names requested;
   for (gfx::native_device_client *const client : desc.native_clients)

@@ -28,7 +28,8 @@ the thread dropping the last reference would destroy swapchains the owner
 thread owns.
 
 `device_desc::enable_validation`, on in debug builds, loads the Vulkan
-validation layer where it is installed; its errors are logged, and
+validation layer where it is installed (never in Shipping, which has no
+code to request it); its errors are logged, and
 `validation_errors(dev)` counts them. Metal's API validation stops the
 process at its first error instead, so there the count stays zero.
 
