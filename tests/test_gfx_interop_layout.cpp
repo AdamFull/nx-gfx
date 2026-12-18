@@ -88,6 +88,20 @@ constexpr Field BVH_BOUNDS_FIELDS[] = {
     NX_FIELD(NxBvhBounds, hi_y), NX_FIELD(NxBvhBounds, hi_z),
     NX_FIELD(NxBvhBounds, pad0), NX_FIELD(NxBvhBounds, pad1)};
 
+constexpr Field BVH_REFIT_GEOMETRY_FIELDS[] = {
+    NX_FIELD(NxBvhRefitGeometry, positions),
+    NX_FIELD(NxBvhRefitGeometry, indices)};
+
+constexpr Field BVH_TOP_INPUT_FIELDS[] = {NX_FIELD(NxBvhTopInput, instance),
+                                          NX_FIELD(NxBvhTopInput, bounds)};
+
+constexpr Field BVH_TOP_BUILD_FIELDS[] = {
+    NX_FIELD(NxBvhTopBuild, inputs),   NX_FIELD(NxBvhTopBuild, records),
+    NX_FIELD(NxBvhTopBuild, keys),     NX_FIELD(NxBvhTopBuild, boxes),
+    NX_FIELD(NxBvhTopBuild, parents),  NX_FIELD(NxBvhTopBuild, links),
+    NX_FIELD(NxBvhTopBuild, state),    NX_FIELD(NxBvhTopBuild, block),
+    NX_FIELD(NxBvhTopBuild, count),    NX_FIELD(NxBvhTopBuild, keys_count),
+    NX_FIELD(NxBvhTopBuild, capacity), NX_FIELD(NxBvhTopBuild, reserved)};
 #undef NX_FIELD
 
 constexpr Shared SHARED[] = {
@@ -98,6 +112,9 @@ constexpr Shared SHARED[] = {
     {"NxBvhTriangle", BVH_TRIANGLE_FIELDS},
     {"NxBvhBounds", BVH_BOUNDS_FIELDS},
     {"NxBvhInstance", BVH_INSTANCE_FIELDS},
+    {"NxBvhRefitGeometry", BVH_REFIT_GEOMETRY_FIELDS},
+    {"NxBvhTopInput", BVH_TOP_INPUT_FIELDS},
+    {"NxBvhTopBuild", BVH_TOP_BUILD_FIELDS},
 };
 
 /// The struct a buffer parameter holds, or null.

@@ -16,5 +16,8 @@ StructuredBuffer<NxBvhNode> bvh_node_probe;
 StructuredBuffer<NxBvhTriangle> bvh_triangle_probe;
 StructuredBuffer<NxBvhBounds> bvh_bounds_probe;
 StructuredBuffer<NxBvhInstance> bvh_instance_probe;
+StructuredBuffer<NxBvhRefitGeometry> bvh_refit_geometry_probe;
+StructuredBuffer<NxBvhTopInput> bvh_top_input_probe;
+StructuredBuffer<NxBvhTopBuild> bvh_top_build_probe;
 
 [shader("compute")][numthreads(1, 1, 1)] void cs_main() {}
