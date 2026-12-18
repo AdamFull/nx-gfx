@@ -363,7 +363,8 @@ uploads for a device that runs no frames. `read_buffer` and `read_texture`
 read back after the frames submitted before them, so a readback sees what
 those frames and the client queues they wait on wrote; where the copy queue
 is a family of its own, a source the frames own is read on the graphics queue,
-since the copy queue cannot read it without taking it over. A texture upload may
+since the copy queue cannot read it without taking it over. A readback's bytes
+stay put while any copy of its `readback_result` lives. A texture upload may
 take a `texture_data`: a byte span and its subresource table, validated
 (`validate_image_upload`) before anything is copied.
 

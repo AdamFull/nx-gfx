@@ -168,6 +168,45 @@ TEST_CASE("gfx: buffer bytes go up and come back") {
   gfx::destroy_buffer(dev, buffer);
 }
 
+TEST_CASE("gfx: a readback's bytes survive a later readback of the same "
+          "size while the result lives") {
+  Device fixture;
+  if (fixture.dev == nullptr)
+    SKIP_NO_DEVICE();
+  gfx::device &dev = *fixture.dev;
+
+  const std::vector<u8> first_bytes = pattern(4096, 3);
+  const std::vector<u8> second_bytes = pattern(4096, 11);
+  const gfx::buffer_handle first = source_buffer(dev, first_bytes);
+  const gfx::buffer_handle second = source_buffer(dev, second_bytes);
+  REQUIRE(first.valid());
+  REQUIRE(second.valid());
+
+  const gfx::readback_result kept =
+      gfx::read_buffer(dev, first, 0, first_bytes.size());
+  gfx::wait_upload(dev, kept.ticket);
+  REQUIRE(kept.size == first_bytes.size());
+  {
+    const gfx::readback_result later =
+        gfx::read_buffer(dev, second, 0, second_bytes.size());
+    gfx::wait_upload(dev, later.ticket);
+    REQUIRE(later.size == second_bytes.size());
+    CHECK(later.data != kept.data);
+    CHECK(std::memcmp(later.data, second_bytes.data(), second_bytes.size()) ==
+          0);
+  }
+  CHECK(std::memcmp(kept.data, first_bytes.data(), first_bytes.size()) == 0);
+
+  const u64 staging = gfx::upload_stats(dev).extra_buffers;
+  const gfx::readback_result again =
+      gfx::read_buffer(dev, second, 0, second_bytes.size());
+  gfx::wait_upload(dev, again.ticket);
+  CHECK(gfx::upload_stats(dev).extra_buffers == staging);
+
+  gfx::destroy_buffer(dev, first);
+  gfx::destroy_buffer(dev, second);
+}
+
 TEST_CASE("gfx: a readback sees what the frames before it wrote") {
   nx::gfx::test::OwnedDevice dev;
   if (!dev.init({.application_name = "nx gfx tests"}))

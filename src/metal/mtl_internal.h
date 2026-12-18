@@ -173,6 +173,9 @@ struct MetalUploadState {
     /// Readback uses the default cache mode; upload staging is write-combined,
     /// where a CPU read costs an uncached fetch per byte. Hence separate pools.
     bool host_read = false;
+    nx::shared_ptr<gfx::staging_pin> pin;
+
+    [[nodiscard]] bool pinned() const noexcept { return pin.use_count() > 1; }
   };
 
   /// One committed batch and the staging it borrowed, held until the GPU is

@@ -26,7 +26,8 @@ Staging acquire_staging(MetalDeviceState &state, const u64 bytes,
   usize best = up.free_staging.size();
   for (usize i = 0; i < up.free_staging.size(); ++i) {
     if (up.free_staging[i].capacity < bytes ||
-        up.free_staging[i].host_read != host_read)
+        up.free_staging[i].host_read != host_read ||
+        up.free_staging[i].pinned())
       continue;
     if (best == up.free_staging.size() ||
         up.free_staging[i].capacity < up.free_staging[best].capacity)
@@ -372,9 +373,12 @@ gfx::readback_result MetalUploader::read_buffer(const gfx::buffer_handle handle,
         destinationOffset:0
                      size:size];
 
+  if (!staging.pin)
+    staging.pin = nx::make_shared<gfx::staging_pin>();
   up.batch_staging.push_back(staging);
 
   gfx::readback_result result;
+  result.pin = staging.pin;
   result.data = static_cast<const u8 *>([staging.buffer contents]);
   result.size = size;
   // Readbacks submit on their own: a caller that polls the ticket would
@@ -431,9 +435,12 @@ gfx::readback_result MetalUploader::read_texture(const gfx::texture_handle handl
           destinationBytesPerRow:row_pitch
         destinationBytesPerImage:row_pitch * rows];
 
+  if (!staging.pin)
+    staging.pin = nx::make_shared<gfx::staging_pin>();
   up.batch_staging.push_back(staging);
 
   gfx::readback_result result;
+  result.pin = staging.pin;
   result.data = static_cast<const u8 *>([staging.buffer contents]);
   result.size = size;
   result.ticket = gfx::upload_ticket{submit_batch(*m_state)};

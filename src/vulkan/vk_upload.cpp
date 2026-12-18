@@ -454,8 +454,9 @@ u8 *VulkanUploader::ring_alloc(const u64 size, const u64 alignment,
 
 VulkanUploader::Chunk *VulkanUploader::acquire_chunk(const u64 size,
                                                      const bool host_read) {
+  reclaim_locked();
   for (Chunk &chunk : m_chunks) {
-    if (chunk.value == 0 && chunk.gfx_value == 0 &&
+    if (chunk.value == 0 && chunk.gfx_value == 0 && !chunk.pinned() &&
         chunk.host_read == host_read && chunk.capacity >= size)
       return &chunk;
   }
@@ -1019,7 +1020,9 @@ VulkanUploader::read_buffer(const gfx::buffer_handle handle, const u64 offset,
     submit_signal(cmd, value, &frames);
   }
   chunk->value = value;
-  return {{value}, chunk->mapped, size};
+  if (!chunk->pin)
+    chunk->pin = nx::make_shared<gfx::staging_pin>();
+  return {{value}, chunk->mapped, size, chunk->pin};
 }
 
 gfx::readback_result
@@ -1119,7 +1122,9 @@ VulkanUploader::read_texture(const gfx::texture_handle handle, const u32 mip,
     submit_signal(cmd, value, &frames);
   }
   chunk->value = value;
-  return {{value}, chunk->mapped, size};
+  if (!chunk->pin)
+    chunk->pin = nx::make_shared<gfx::staging_pin>();
+  return {{value}, chunk->mapped, size, chunk->pin};
 }
 
 bool VulkanUploader::is_complete(

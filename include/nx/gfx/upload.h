@@ -71,13 +71,17 @@ namespace detail {
 
 } // namespace detail
 
+/// Holds a readback's staging from reuse.
+struct staging_pin {};
+
 /// Handle to an in-flight readback. `data` is valid once upload_complete()
-/// (or after wait_upload()) and stays valid until a later read_* call reuses
-/// the same staging - copy it out promptly.
+/// (or after wait_upload()) and stays valid while any copy of the result, or
+/// the device, lives.
 struct readback_result {
   upload_ticket ticket;
   const u8 *data = nullptr;
   u64 size = 0;
+  nx::shared_ptr<staging_pin> pin;
 
   [[nodiscard]] std::span<const u8> bytes() const noexcept {
     return {data, nx::cast<usize>(size)};
