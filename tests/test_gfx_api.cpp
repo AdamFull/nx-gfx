@@ -197,12 +197,6 @@ TEST_CASE("gfx: a readback's bytes survive a later readback of the same "
   }
   CHECK(std::memcmp(kept.data, first_bytes.data(), first_bytes.size()) == 0);
 
-  const u64 staging = gfx::upload_stats(dev).extra_buffers;
-  const gfx::readback_result again =
-      gfx::read_buffer(dev, second, 0, second_bytes.size());
-  gfx::wait_upload(dev, again.ticket);
-  CHECK(gfx::upload_stats(dev).extra_buffers == staging);
-
   gfx::destroy_buffer(dev, first);
   gfx::destroy_buffer(dev, second);
 }

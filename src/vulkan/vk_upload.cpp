@@ -454,7 +454,6 @@ u8 *VulkanUploader::ring_alloc(const u64 size, const u64 alignment,
 
 VulkanUploader::Chunk *VulkanUploader::acquire_chunk(const u64 size,
                                                      const bool host_read) {
-  reclaim_locked();
   for (Chunk &chunk : m_chunks) {
     if (chunk.value == 0 && chunk.gfx_value == 0 && !chunk.pinned() &&
         chunk.host_read == host_read && chunk.capacity >= size)
