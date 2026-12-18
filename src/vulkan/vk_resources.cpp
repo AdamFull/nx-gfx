@@ -469,7 +469,9 @@ bool VulkanDevice::replace_texture(const gfx::texture_handle target,
 bool VulkanDevice::swap_texture(
     const gfx::texture_handle target,
     const gfx::texture_handle replacement) noexcept {
-  wait_idle();
+  // Submitted frames may sample target's slot, which is about to name an
+  // image they never waited for.
+  wait_submitted();
   const nx::scoped_lock<nx::mutex> collecting(m_garbage_lock);
   VulkanTexture *const held = m_textures.try_get(target);
   VulkanTexture *const fresh = m_textures.try_get(replacement);
@@ -477,6 +479,11 @@ bool VulkanDevice::swap_texture(
       device_status() == gfx::gpu_device_status::Lost)
     return false;
   std::swap(*held, *fresh);
+  for (PendingTextureView &pending : m_pending_texture_views)
+    if (pending.texture == target)
+      pending.texture = replacement;
+    else if (pending.texture == replacement)
+      pending.texture = target;
   if (held->srv != VK_NULL_HANDLE)
     write_texture_descriptor(nx::cast<u32>(target.index()), *held);
 

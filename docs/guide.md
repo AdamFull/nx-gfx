@@ -351,7 +351,9 @@ packet a render thread has not reached. `hold_retirements(serial)` and
 `release_retirements(serial)` cover that: what is destroyed while a hold is
 active outlives it. `replace_texture` honours the same holds, so the swap
 waits until no held work can still record against the old image, and the new
-image starts undrawn. Without holds a replacement swaps at once.
+image starts undrawn. Without holds a replacement swaps at once. Either way
+the swap waits only for frames already submitted, which may still sample the
+slot, and a base-mip change queued for either texture stays with its image.
 
 ## Uploads
 
