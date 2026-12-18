@@ -216,12 +216,10 @@ bool MetalDevice::init(const gfx::device_desc &desc) {
     m_caps.synchronization2 = true;
     m_caps.timeline_semaphores = true;
 
-    // Unlike the three above, this isn't backed by an architectural argument
-    // the way Vulkan's queue-family probe is - whether compute genuinely
-    // overlaps render on a given GPU's scheduler is unverified here.
-    m_caps.async_compute = true;
+    // One command queue, and indirect draws take no GPU-side count.
+    m_caps.async_compute = false;
     m_caps.dedicated_transfer = false;
-    m_caps.draw_indirect_count = metal3;
+    m_caps.draw_indirect_count = false;
     m_caps.memoryless_attachments = [device supportsFamily:MTLGPUFamilyApple1];
 
     m_caps.max_texture_2d = max_texture_dimension(device);
@@ -255,6 +253,19 @@ bool MetalDevice::init(const gfx::device_desc &desc) {
           m_device_name);
       nx::loge(log_rhi, "the Metal backend needs Metal 3 (macOS 13 / iOS 16) "
                         "for resource IDs in argument buffers");
+      delete state;
+      m_caps = {};
+      m_device_name.clear();
+      return false;
+    }
+
+    if (!tier2) {
+      m_init_report.failure = gfx::device_init_failure::Unsupported;
+      m_init_error = nx::format(
+          "{} supports only tier 1 argument buffers; the Metal backend needs "
+          "tier 2 for its bindless resource arrays.",
+          m_device_name);
+      nx::loge(log_rhi, "the Metal backend needs argument buffers tier 2");
       delete state;
       m_caps = {};
       m_device_name.clear();

@@ -378,7 +378,9 @@ buffer and image atomics, `shader_float16`, fragment barycentrics,
 structures and ray queries with their limits, the subgroup operations, size
 and range a compute pipeline may ask for, `async_compute`,
 `dedicated_transfer`, and the bindless and push-constant limits. Metal reports
-none of the shader features. Where `mesh_shaders` is reported a
+none of the shader features, nor `async_compute`, `dedicated_transfer` or
+`draw_indirect_count`: it records on one queue and draws no GPU-counted
+indirect batches. Where `mesh_shaders` is reported a
 `graphics_pipeline_desc` may name a `mesh` entry instead of a `vertex` one;
 such a pipeline draws only through `draw_mesh_tasks_indirect`. A module with a
 mesh entry holds no fragment entry a pipeline uses: Intel's compiler crashes
