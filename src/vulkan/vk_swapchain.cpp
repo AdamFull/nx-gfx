@@ -1129,7 +1129,8 @@ bool VulkanDevice::end_frame() {
     presented.push_back(sc);
   }
   if (!chains.empty()) {
-    nx::small_vector<VkResult, 4> results(chains.size(), VK_SUCCESS);
+    // A failed present may leave pResults unwritten.
+    nx::small_vector<VkResult, 4> results(chains.size(), VK_RESULT_MAX_ENUM);
     VkPresentInfoKHR present{VK_STRUCTURE_TYPE_PRESENT_INFO_KHR};
     present.waitSemaphoreCount = nx::cast<u32>(ready.size());
     present.pWaitSemaphores = ready.data();
@@ -1137,18 +1138,20 @@ bool VulkanDevice::end_frame() {
     present.pSwapchains = chains.data();
     present.pImageIndices = indices.data();
     present.pResults = results.data();
+    VkResult returned = VK_SUCCESS;
     {
       NX_PROFILE_ZONE("vk::present");
       nx::fiber::run_blocking([&] {
         const nx::scoped_lock<nx::mutex> held(
             queue_lock(gfx::queue_type::Graphics));
-        (void)m_vk.vkQueuePresentKHR(
+        returned = m_vk.vkQueuePresentKHR(
             m_queues[nx::cast<usize>(gfx::queue_type::Graphics)], &present);
       });
     }
     for (usize i = 0; i < presented.size(); ++i) {
       VulkanSwapchain &sc = *presented[i];
-      const VkResult result = results[i];
+      const VkResult result =
+          results[i] == VK_RESULT_MAX_ENUM ? returned : results[i];
       if (result == VK_ERROR_OUT_OF_DATE_KHR)
         sc.stale = true;
       else if (result == VK_SUBOPTIMAL_KHR)

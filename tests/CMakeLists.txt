@@ -7,6 +7,7 @@ add_executable(nx_gfx_tests
         pipeline_test_utils.h
         bvh_scenes.h
         test_bvh.cpp
+        test_driver_shim.cpp
         test_frame_wait.cpp
         test_gfx_api.cpp
         test_gfx_interop_layout.cpp
