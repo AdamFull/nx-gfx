@@ -1781,8 +1781,13 @@ void VulkanDevice::wait_idle() noexcept {
       device_status() == gfx::gpu_device_status::Lost)
     return;
 
-  if (NX_VK_DEVICE_CHECK(*this, m_vk.vkDeviceWaitIdle(m_device)) ==
-      VK_SUCCESS) {
+  // vkDeviceWaitIdle uses every queue.
+  for (nx::mutex &lock : m_queue_locks)
+    lock.lock();
+  const VkResult result = m_vk.vkDeviceWaitIdle(m_device);
+  for (nx::mutex &lock : m_queue_locks)
+    lock.unlock();
+  if (NX_VK_DEVICE_CHECK(*this, result) == VK_SUCCESS) {
     collect_garbage(~0ull);
     m_uploader.reclaim();
   }

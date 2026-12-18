@@ -3,6 +3,7 @@
 
 #include "core/foundation/diagnostics/log.h"
 #include "core/foundation/platform/filesystem.h"
+#include "core/foundation/threading/thread.h"
 #include "nx/gfx/gfx.h"
 #include "nx/gfx/native.h"
 #include "owned_device.h"
@@ -28,6 +29,8 @@ TEST_CASE("rhi barrier: only a barrier over every mip and layer stands for "
 #define VK_NO_PROTOTYPES
 #endif
 #include <vulkan/vulkan.h>
+
+#include "nx/gfx/vulkan.h"
 
 #include <atomic>
 #include <cstring>
@@ -410,6 +413,29 @@ TEST_CASE("rhi native: a device counts the errors validation reports on it") {
     SKIP("the Vulkan validation layer is not installed");
   CHECK(before == 0u);
   CHECK(counted == logged);
+}
+
+TEST_CASE("rhi native: waiting for the device to idle keeps out a native "
+          "submit from another thread") {
+  nx::gfx::test::OwnedDevice device;
+  if (!device.init(
+          {.application_name = "nx native tests", .enable_validation = true}))
+    SKIP_NO_DEVICE();
+  std::atomic<bool> stop{false};
+  std::atomic<u32> submitted{0};
+  {
+    nx::thread submitter([&] {
+      while (!stop.load(std::memory_order_acquire)) {
+        (void)gfx::vk::submit_graphics(device, {}, VK_NULL_HANDLE);
+        submitted.fetch_add(1, std::memory_order_relaxed);
+      }
+    });
+    for (u32 i = 0; i < 2000; ++i)
+      gfx::wait_idle(device);
+    stop.store(true, std::memory_order_release);
+  }
+  CHECK(submitted.load(std::memory_order_relaxed) > 0u);
+  CHECK(gfx::validation_errors(device) == 0u);
 }
 
 #endif

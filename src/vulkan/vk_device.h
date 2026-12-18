@@ -709,8 +709,9 @@ public:
   }
   /// Held around every submit and present to @p queue's VkQueue, which the
   /// host must synchronize: the frame, the uploader and native code all
-  /// submit, and queues of different types may be one VkQueue. Never held
-  /// across a wait.
+  /// submit, and queues of different types may be one VkQueue. Held across a
+  /// wait only by present, which may block on the display, and by wait_idle,
+  /// which takes every one in index order.
   [[nodiscard]] nx::mutex &queue_lock(const gfx::queue_type queue) noexcept {
     return m_queue_locks[m_queue_lock_of[nx::cast<usize>(queue)]];
   }
