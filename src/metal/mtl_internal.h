@@ -260,8 +260,9 @@ struct MetalDeviceState {
   nx::string pipeline_archive_path;
   u64 pipeline_archive_limit = 0;
   u64 pipeline_archive_loaded_size = 0;
-  /// Pipeline compilation and archive mutation may run on worker threads.
-  nx::mutex pipeline_archive_lock;
+  /// Compiles on any worker share it; adding to or writing the archive
+  /// takes it alone.
+  nx::rw_lock pipeline_archive_lock;
 
   nx::sync_slot_map<MetalTexture, gfx::texture_handle> textures;
   nx::sync_slot_map<MetalBuffer, gfx::buffer_handle> buffers;

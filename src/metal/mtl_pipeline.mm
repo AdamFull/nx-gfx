@@ -149,7 +149,7 @@ struct MetalGraphicsPipelineJob {
   id<MTLFunction> vertex = nil;
   id<MTLFunction> fragment = nil;
   id<MTLBinaryArchive> archive = nil;
-  nx::mutex *compile_lock = nullptr;
+  nx::rw_lock *compile_lock = nullptr;
   MTLPixelFormat color_formats[MAX_COLOR_ATTACHMENTS] = {};
   gfx::blend_state blend[MAX_COLOR_ATTACHMENTS] = {};
   u32 color_count = 0;
@@ -169,7 +169,7 @@ struct MetalComputePipelineJob {
   id<MTLDevice> device = nil;
   id<MTLFunction> function = nil;
   id<MTLBinaryArchive> archive = nil;
-  nx::mutex *compile_lock = nullptr;
+  nx::rw_lock *compile_lock = nullptr;
   u32 group_size[3] = {1, 1, 1};
 };
 
@@ -261,7 +261,6 @@ compile_graphics_pipeline(const MetalGraphicsPipelineJob &job) {
   if (job.device == nil || job.vertex == nil || job.compile_lock == nullptr)
     return pipeline;
 
-  const nx::scoped_lock<nx::mutex> held(*job.compile_lock);
   @autoreleasepool {
     MTLRenderPipelineDescriptor *info =
         [[MTLRenderPipelineDescriptor alloc] init];
@@ -283,8 +282,12 @@ compile_graphics_pipeline(const MetalGraphicsPipelineJob &job) {
       info.binaryArchives = @[ job.archive ];
 
     NSError *error = nil;
-    pipeline.render =
-        [job.device newRenderPipelineStateWithDescriptor:info error:&error];
+    {
+      // Compiles look the archive up together; only adding to it is alone.
+      const nx::scoped_shared_lock<nx::rw_lock> reading(*job.compile_lock);
+      pipeline.render =
+          [job.device newRenderPipelineStateWithDescriptor:info error:&error];
+    }
     if (pipeline.render == nil) {
       nx::loge(log_rhi, "create_graphics_pipeline('{}'): {}", job.name,
                error != nil ? [[error localizedDescription] UTF8String]
@@ -292,6 +295,7 @@ compile_graphics_pipeline(const MetalGraphicsPipelineJob &job) {
       return {};
     }
     if (job.archive != nil) {
+      const nx::scoped_lock<nx::rw_lock> adding(*job.compile_lock);
       NSError *add_error = nil;
       if (![job.archive addRenderPipelineFunctionsWithDescriptor:info
                                                            error:&add_error])
@@ -324,7 +328,6 @@ compile_compute_pipeline(const MetalComputePipelineJob &job) {
   if (job.device == nil || job.function == nil || job.compile_lock == nullptr)
     return pipeline;
 
-  const nx::scoped_lock<nx::mutex> held(*job.compile_lock);
   @autoreleasepool {
     MTLComputePipelineDescriptor *info =
         [[MTLComputePipelineDescriptor alloc] init];
@@ -334,11 +337,14 @@ compile_compute_pipeline(const MetalComputePipelineJob &job) {
       info.binaryArchives = @[ job.archive ];
 
     NSError *error = nil;
-    pipeline.compute =
-        [job.device newComputePipelineStateWithDescriptor:info
-                                                  options:MTLPipelineOptionNone
-                                               reflection:nullptr
-                                                    error:&error];
+    {
+      const nx::scoped_shared_lock<nx::rw_lock> reading(*job.compile_lock);
+      pipeline.compute = [job.device
+          newComputePipelineStateWithDescriptor:info
+                                        options:MTLPipelineOptionNone
+                                     reflection:nullptr
+                                          error:&error];
+    }
     if (pipeline.compute == nil) {
       nx::loge(log_rhi, "create_compute_pipeline('{}'): {}", job.name,
                error != nil ? [[error localizedDescription] UTF8String]
@@ -346,6 +352,7 @@ compile_compute_pipeline(const MetalComputePipelineJob &job) {
       return {};
     }
     if (job.archive != nil) {
+      const nx::scoped_lock<nx::rw_lock> adding(*job.compile_lock);
       NSError *add_error = nil;
       if (![job.archive addComputePipelineFunctionsWithDescriptor:info
                                                             error:&add_error])
@@ -424,7 +431,7 @@ bool save_pipeline_archive(MetalDeviceState &state) noexcept {
   if (state.pipeline_archive == nil)
     return false;
 
-  const nx::scoped_lock<nx::mutex> held(state.pipeline_archive_lock);
+  const nx::scoped_lock<nx::rw_lock> held(state.pipeline_archive_lock);
   if (state.pipeline_archive_path.empty())
     return false;
 
