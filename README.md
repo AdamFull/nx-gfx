@@ -108,7 +108,8 @@ required features and how to force each route.
 ## Tests
 
 `NX_GFX_TESTS` (on when built on its own) builds `nx_gfx_tests`, registered
-with ctest under the label `gfx`, and again per Vulkan route under `routes`.
+with ctest under the label `gfx`, and again per Vulkan route under `routes`;
+on Apple it runs once, under Metal API validation (`MTL_DEBUG_LAYER`).
 Tests that need a device skip where none can be made. Tests that need a
 shader slangc builds fail when it is missing, unless
 `NX_GFX_TESTS_WITHOUT_SHADERS` says the build goes without. The Metal backend is

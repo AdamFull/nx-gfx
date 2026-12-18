@@ -50,6 +50,14 @@ elseif (NOT TARGET nx_gfx_test_shaders)
 endif ()
 set_target_properties(nx_gfx_tests PROPERTIES FOLDER "nx-gfx")
 
+if (APPLE)
+    # ValidationErrors hears only Vulkan's layers; Metal's validation aborts
+    # the case on misuse instead.
+    nxtest_discover_tests(nx_gfx_tests LABELS gfx TIMEOUT 180
+            ENVIRONMENT MTL_DEBUG_LAYER=1)
+    return()
+endif ()
+
 nxtest_discover_tests(nx_gfx_tests LABELS gfx TIMEOUT 180)
 # Again on the render-pass route, which a device with dynamic rendering takes
 # only when told to.
