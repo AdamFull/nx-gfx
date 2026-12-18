@@ -18,6 +18,8 @@ struct render_attachment {
   load_op load = load_op::Clear;
   store_op store = store_op::Store;
   clear_value clear = {};
+  /// Where a multisampled colour attachment resolves; no backend resolves
+  /// depth, so a depth attachment's is ignored.
   texture_handle resolve_target;
   /// A depth attachment the pass only tests, in its read-only state
   /// (resource_state::DepthStencilRead) and storing nothing; the pass's
