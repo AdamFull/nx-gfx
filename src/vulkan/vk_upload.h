@@ -64,6 +64,9 @@ public:
   [[nodiscard]] u64 submitted_value() const noexcept { return m_value; }
   [[nodiscard]] VkSemaphore timeline() const noexcept { return m_timeline; }
   void reclaim() noexcept;
+  /// Drops the hand-offs still queued for a resource the device is destroying.
+  void forget(VkImage image) noexcept;
+  void forget(VkBuffer buffer) noexcept;
 
 private:
   struct Chunk {

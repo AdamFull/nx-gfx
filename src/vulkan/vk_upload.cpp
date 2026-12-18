@@ -1172,6 +1172,27 @@ void VulkanUploader::flush() noexcept {
   reclaim_locked();
 }
 
+void VulkanUploader::forget(const VkImage image) noexcept {
+  const nx::scoped_lock lock(m_command_mutex);
+  nx::erase_if(m_image_acquires,
+               [&](const ImageAcquire &acq) { return acq.image == image; });
+  nx::erase_if(m_image_releases,
+               [&](const ImageRelease &rel) { return rel.image == image; });
+  nx::erase_if(m_graphics_copies,
+               [&](const GraphicsCopy &copy) { return copy.image == image; });
+}
+
+void VulkanUploader::forget(const VkBuffer buffer) noexcept {
+  const nx::scoped_lock lock(m_command_mutex);
+  nx::erase_if(m_buffer_acquires,
+               [&](const BufferAcquire &acq) { return acq.buffer == buffer; });
+  nx::erase_if(m_buffer_releases,
+               [&](const BufferRelease &rel) { return rel.buffer == buffer; });
+  nx::erase_if(m_graphics_buffer_writes, [&](const GraphicsBufferWrite &write) {
+    return write.buffer == buffer;
+  });
+}
+
 void VulkanUploader::flush_batch() noexcept {
   const nx::scoped_lock lock(m_command_mutex);
   // The frame boundary is the one point where the graphics queue is about to

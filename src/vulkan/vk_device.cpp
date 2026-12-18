@@ -2081,9 +2081,9 @@ void VulkanDevice::collect_garbage(
       VmaAllocationInfo info{};
       if (texture->allocation != VK_NULL_HANDLE)
         vmaGetAllocationInfo(m_allocator, texture->allocation, &info);
-      m_ledger.destroyed(gfx::gpu_resource_kind::Texture,
-                         pending.texture.raw(), info.size,
-                         texture->name.view());
+      m_ledger.destroyed(gfx::gpu_resource_kind::Texture, pending.texture.raw(),
+                         info.size, texture->name.view());
+      m_uploader.forget(texture->image);
       destroy_texture_now(*texture);
       m_textures.erase(pending.texture);
     }
@@ -2100,6 +2100,7 @@ void VulkanDevice::collect_garbage(
                          info.size,
                          info.pName != nullptr ? nx::string_view(info.pName)
                                                : nx::string_view{});
+      m_uploader.forget(buffer->buffer);
       vmaDestroyBuffer(m_allocator, buffer->buffer, buffer->allocation);
       m_buffers.erase(pending.buffer);
     }
