@@ -118,9 +118,7 @@ VkRenderPass VulkanRenderPasses::make_pass(const RenderPassKey &key) const {
       attachment.store = m_store_op_none ? VK_ATTACHMENT_STORE_OP_NONE
                                          : VK_ATTACHMENT_STORE_OP_STORE;
     const u32 index = describe(attachment, layout);
-    // Dynamic rendering leaves stencil alone where a pass names only depth;
-    // here it has to be kept explicitly.
-    attachments[index].stencilLoadOp = VK_ATTACHMENT_LOAD_OP_LOAD;
+    attachments[index].stencilLoadOp = attachment.load;
     attachments[index].stencilStoreOp = attachment.store;
     depth = {index, layout};
   }

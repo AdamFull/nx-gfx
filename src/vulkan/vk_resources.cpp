@@ -1070,6 +1070,10 @@ void begin_rendering(const VolkDeviceTable &vk, const VkCommandBuffer cmd,
   info.colorAttachmentCount = nx::cast<u32>(infos.size());
   info.pColorAttachments = infos.data();
   info.pDepthAttachment = depth.texture != nullptr ? &depth_info : nullptr;
+  info.pStencilAttachment =
+      depth.texture != nullptr && gfx::format_is_stencil(depth.texture->format)
+          ? &depth_info
+          : nullptr;
   vk.vkCmdBeginRenderingKHR(cmd, &info);
 }
 
