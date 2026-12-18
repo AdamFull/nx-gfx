@@ -7,6 +7,7 @@
 #import <Metal/Metal.h>
 #import <QuartzCore/CAMetalLayer.h>
 
+#include "core/foundation/containers/hash_map.h"
 #include "core/foundation/containers/slot_map.h"
 #include "core/foundation/containers/small_vector.h"
 #include "core/foundation/containers/sync_slot_map.h"
@@ -98,6 +99,12 @@ struct MetalPipeline {
   bool is_compute = false;
 };
 
+/// Resources an encoder is told about one by one, each once.
+struct ResidentSet {
+  nx::vector<id<MTLResource>> list;
+  nx::hash_map<const void *, u32> place;
+};
+
 /// The bindless argument buffer: texture[], rwTexture[] and sampler[] back to
 /// back, 8 bytes per entry. Texture and sampler slots are handle indices;
 /// rwTexture slots come from a free list, since a texture owns one per mip.
@@ -116,6 +123,9 @@ struct BindlessHeap {
   u32 max_textures = 0;
   u32 max_rw_textures = 0;
   u32 max_samplers = 0;
+  /// Guards the rest, which any thread creating or destroying a resource
+  /// changes while a pass names them.
+  nx::mutex lock;
   nx::small_vector<u32, 64> free_rw_slots;
   u32 rw_high_water = 0;
 
@@ -126,8 +136,9 @@ struct BindlessHeap {
   nx::vector<id<MTLHeap>> heaps;
   /// Resources outside these heaps (shared or memoryless storage, an
   /// allocation they refused, or one placed in a caller's heap), named
-  /// individually.
-  nx::vector<id<MTLResource>> resident;
+  /// individually: those shaders only read, and those they may write.
+  ResidentSet resident_read;
+  ResidentSet resident_write;
   u64 heap_bytes = 0;
 };
 
@@ -318,7 +329,8 @@ void write_sampler_descriptor(MetalDeviceState &state, u32 slot,
                               id<MTLSamplerState> sampler) noexcept;
 [[nodiscard]] u32 alloc_rw_slot(MetalDeviceState &state) noexcept;
 void free_rw_slot(MetalDeviceState &state, u32 slot) noexcept;
-void track_resident(MetalDeviceState &state, id<MTLResource> resource) noexcept;
+void track_resident(MetalDeviceState &state, id<MTLResource> resource,
+                    bool writable) noexcept;
 void forget_resident(MetalDeviceState &state, id<MTLResource> resource) noexcept;
 
 /// Allocates a bindless-visible resource from a heap, growing the heap set if none has room.

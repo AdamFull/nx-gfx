@@ -60,6 +60,7 @@ MTLViewport to_mtl_viewport(const f32 x, const f32 y, const f32 width,
 
 void sweep_empty_heaps(MetalDeviceState &state) noexcept {
   BindlessHeap &bindless = state.bindless;
+  const nx::scoped_lock<nx::mutex> held(bindless.lock);
   if (bindless.heaps.empty())
     return;
 
@@ -822,7 +823,8 @@ gfx::texture_handle MetalDevice::create_texture(const gfx::texture_desc &desc) {
   if (!stored.in_bindless_heap &&
       (desc.usage.has(gfx::texture_usage::Sampled) ||
        desc.usage.has(gfx::texture_usage::Storage)))
-    track_resident(*m_state, stored.texture);
+    track_resident(*m_state, stored.texture,
+                   desc.usage.has(gfx::texture_usage::Storage));
 
   return handle;
 }
@@ -952,7 +954,8 @@ gfx::texture_handle MetalDevice::create_texture_in_heap(const gfx::texture_desc 
   // The caller's heap is not one bind_bindless names.
   if (desc.usage.has(gfx::texture_usage::Sampled) ||
       desc.usage.has(gfx::texture_usage::Storage))
-    track_resident(*m_state, stored.texture);
+    track_resident(*m_state, stored.texture,
+                   desc.usage.has(gfx::texture_usage::Storage));
   return handle;
 }
 
@@ -1096,7 +1099,7 @@ gfx::buffer_handle MetalDevice::create_buffer(const gfx::buffer_desc &desc) {
 
   MetalBuffer &stored = *m_state->buffers.try_get(handle);
   if (stored.bindless_visible && !stored.in_bindless_heap)
-    track_resident(*m_state, stored.buffer);
+    track_resident(*m_state, stored.buffer, true);
 
   return handle;
 }

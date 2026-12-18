@@ -111,7 +111,7 @@ bool create_bindless_heap(MetalDeviceState &state, const gfx::device_caps &caps)
     std::memcpy(static_cast<u8 *>([heap.argument_buffer contents]) +
                     heap.null_address_offset,
                 &null_address, sizeof(null_address));
-    track_resident(state, heap.null_page);
+    track_resident(state, heap.null_page, false);
   }
 
   nx::logd(log_rhi,
@@ -166,6 +166,7 @@ void write_sampler_descriptor(MetalDeviceState &state, const u32 slot,
 
 u32 alloc_rw_slot(MetalDeviceState &state) noexcept {
   BindlessHeap &heap = state.bindless;
+  const nx::scoped_lock<nx::mutex> held(heap.lock);
   if (!heap.free_rw_slots.empty()) {
     const u32 slot = heap.free_rw_slots.back();
     heap.free_rw_slots.pop_back();
@@ -183,6 +184,7 @@ void free_rw_slot(MetalDeviceState &state, const u32 slot) noexcept {
   if (slot == BINDLESS_INVALID_INDEX)
     return;
   write_rw_texture_descriptor(state, slot, nil);
+  const nx::scoped_lock<nx::mutex> held(state.bindless.lock);
   state.bindless.free_rw_slots.push_back(slot);
 }
 
@@ -192,6 +194,7 @@ alloc_bindless_texture(MetalDeviceState &state,
   if (descriptor.storageMode != MTLStorageModePrivate)
     return nil;
 
+  const nx::scoped_lock<nx::mutex> held(state.bindless.lock);
   for (id<MTLHeap> heap : state.bindless.heaps) {
     if (id<MTLTexture> texture = [heap newTextureWithDescriptor:descriptor])
       return texture;
@@ -210,6 +213,7 @@ id<MTLBuffer> alloc_bindless_buffer(MetalDeviceState &state, const u64 length,
   if ((options & MTLResourceStorageModeMask) != MTLResourceStorageModePrivate)
     return nil;
 
+  const nx::scoped_lock<nx::mutex> held(state.bindless.lock);
   for (id<MTLHeap> heap : state.bindless.heaps) {
     if (id<MTLBuffer> buffer = [heap newBufferWithLength:length
                                                  options:options])
@@ -271,27 +275,37 @@ void encoder_update_fence(MetalDeviceState &state, MetalContextSlot &slot,
   slot.fence_written = true;
 }
 
-void track_resident(MetalDeviceState &state,
-                    id<MTLResource> resource) noexcept {
+void track_resident(MetalDeviceState &state, id<MTLResource> resource,
+                    const bool writable) noexcept {
   if (resource == nil)
     return;
-  for (id<MTLResource> known : state.bindless.resident)
-    if (known == resource)
-      return;
-  state.bindless.resident.push_back(resource);
+  const nx::scoped_lock<nx::mutex> held(state.bindless.lock);
+  ResidentSet &set =
+      writable ? state.bindless.resident_write : state.bindless.resident_read;
+  if (set.place
+          .try_emplace((__bridge const void *)resource,
+                       nx::cast<u32>(set.list.size()))
+          .second)
+    set.list.push_back(resource);
 }
 
 void forget_resident(MetalDeviceState &state,
                      id<MTLResource> resource) noexcept {
   if (resource == nil)
     return;
-  auto &resident = state.bindless.resident;
-  for (usize i = 0; i < resident.size(); ++i) {
-    if (resident[i] == resource) {
-      resident[i] = resident.back();
-      resident.pop_back();
-      return;
+  const nx::scoped_lock<nx::mutex> held(state.bindless.lock);
+  for (ResidentSet *const set :
+       {&state.bindless.resident_read, &state.bindless.resident_write}) {
+    const auto found = set->place.find((__bridge const void *)resource);
+    if (found == set->place.end())
+      continue;
+    const u32 at = found->second;
+    set->place.erase(found);
+    if (at + 1 != set->list.size()) {
+      set->list[at] = set->list.back();
+      set->place[(__bridge const void *)set->list[at]] = at;
     }
+    set->list.pop_back();
   }
 }
 
@@ -307,18 +321,25 @@ void bind_bindless(MetalDeviceState &state,
                       offset:0
                      atIndex:BINDLESS_BUFFER_INDEX];
 
+  const nx::scoped_lock<nx::mutex> held(state.bindless.lock);
   if (!state.bindless.heaps.empty()) {
     [encoder useHeaps:state.bindless.heaps.data()
                 count:state.bindless.heaps.size()
                stages:MTLRenderStageVertex | MTLRenderStageFragment];
   }
 
-  if (!state.bindless.resident.empty()) {
-    [encoder useResources:state.bindless.resident.data()
-                    count:state.bindless.resident.size()
+  const ResidentSet &reads = state.bindless.resident_read;
+  if (!reads.list.empty())
+    [encoder useResources:reads.list.data()
+                    count:reads.list.size()
+                    usage:MTLResourceUsageRead
+                   stages:MTLRenderStageVertex | MTLRenderStageFragment];
+  const ResidentSet &writes = state.bindless.resident_write;
+  if (!writes.list.empty())
+    [encoder useResources:writes.list.data()
+                    count:writes.list.size()
                     usage:MTLResourceUsageRead | MTLResourceUsageWrite
                    stages:MTLRenderStageVertex | MTLRenderStageFragment];
-  }
 }
 
 void bind_bindless_compute(MetalDeviceState &state,
@@ -330,16 +351,22 @@ void bind_bindless_compute(MetalDeviceState &state,
               offset:0
              atIndex:BINDLESS_BUFFER_INDEX];
 
+  const nx::scoped_lock<nx::mutex> held(state.bindless.lock);
   if (!state.bindless.heaps.empty()) {
     [encoder useHeaps:state.bindless.heaps.data()
                 count:state.bindless.heaps.size()];
   }
 
-  if (!state.bindless.resident.empty()) {
-    [encoder useResources:state.bindless.resident.data()
-                    count:state.bindless.resident.size()
+  const ResidentSet &reads = state.bindless.resident_read;
+  if (!reads.list.empty())
+    [encoder useResources:reads.list.data()
+                    count:reads.list.size()
+                    usage:MTLResourceUsageRead];
+  const ResidentSet &writes = state.bindless.resident_write;
+  if (!writes.list.empty())
+    [encoder useResources:writes.list.data()
+                    count:writes.list.size()
                     usage:MTLResourceUsageRead | MTLResourceUsageWrite];
-  }
 }
 
 }
