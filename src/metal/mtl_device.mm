@@ -820,6 +820,13 @@ gfx::texture_handle MetalDevice::create_texture(const gfx::texture_desc &desc) {
   const gfx::texture_handle handle = m_state->textures.insert(std::move(texture));
   if (!handle.valid())
     return {};
+  if (desc.usage.has(gfx::texture_usage::Sampled) &&
+      bindless_index(handle) >= m_state->bindless.max_textures) {
+    nx::loge(log_rhi, "'{}': all {} texture slots taken", desc.name,
+             m_state->bindless.max_textures);
+    retire(*m_state, {.texture = handle});
+    return {};
+  }
 
   MetalTexture &stored = m_state->textures[handle];
   if (desc.usage.has(gfx::texture_usage::Sampled)) {
@@ -952,6 +959,13 @@ gfx::texture_handle MetalDevice::create_texture_in_heap(const gfx::texture_desc 
   const gfx::texture_handle handle = m_state->textures.insert(std::move(texture));
   if (!handle.valid())
     return {};
+  if (desc.usage.has(gfx::texture_usage::Sampled) &&
+      bindless_index(handle) >= m_state->bindless.max_textures) {
+    nx::loge(log_rhi, "'{}': all {} texture slots taken", desc.name,
+             m_state->bindless.max_textures);
+    retire(*m_state, {.texture = handle});
+    return {};
+  }
 
   MetalTexture &stored = m_state->textures[handle];
   if (desc.usage.has(gfx::texture_usage::Sampled)) {
@@ -1148,6 +1162,12 @@ gfx::sampler_handle MetalDevice::create_sampler(const gfx::sampler_desc &desc) {
   const gfx::sampler_handle handle = m_state->samplers.insert(std::move(sampler));
   if (!handle.valid())
     return {};
+  if (bindless_index(handle) >= m_state->bindless.max_samplers) {
+    nx::loge(log_rhi, "create_sampler('{}'): all {} sampler slots taken",
+             desc.name, m_state->bindless.max_samplers);
+    retire(*m_state, {.sampler = handle});
+    return {};
+  }
 
   MetalSampler &stored = m_state->samplers[handle];
   stored.bindless_slot = bindless_index(handle);

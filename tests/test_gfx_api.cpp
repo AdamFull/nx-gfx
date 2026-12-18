@@ -123,7 +123,6 @@ TEST_CASE("gfx: a device whose driver cannot load is refused, and says why") {
 }
 #endif
 
-#if defined(NX_RHI_VULKAN)
 TEST_CASE("gfx: a sampler past the bindless array is refused") {
   Device fixture;
   if (fixture.dev == nullptr)
@@ -146,7 +145,6 @@ TEST_CASE("gfx: a sampler past the bindless array is refused") {
   for (const gfx::sampler_handle sampler : made)
     gfx::destroy_sampler(dev, sampler);
 }
-#endif
 
 TEST_CASE("gfx: buffer bytes go up and come back") {
   Device fixture;
