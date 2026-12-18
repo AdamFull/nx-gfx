@@ -16,6 +16,8 @@ namespace {
 const nx::log::Category log_up = nx::log::category("upload");
 
 constexpr u64 RING_CAPACITY = 32ull * 1024 * 1024;
+/// Reclaims, about one a frame, a staging chunk stays idle before it is freed.
+constexpr u32 CHUNK_IDLE_RECLAIMS = 240;
 constexpr u64 DEDICATED_UPLOAD_THRESHOLD = RING_CAPACITY / 2;
 
 /// Buffer-copy offset must be a multiple of both 4 and the format's block size;
@@ -455,9 +457,11 @@ u8 *VulkanUploader::ring_alloc(const u64 size, const u64 alignment,
 VulkanUploader::Chunk *VulkanUploader::acquire_chunk(const u64 size,
                                                      const bool host_read) {
   for (Chunk &chunk : m_chunks) {
-    if (chunk.value == 0 && chunk.gfx_value == 0 && !chunk.pinned() &&
-        chunk.host_read == host_read && chunk.capacity >= size)
+    if (chunk.idle() && chunk.host_read == host_read &&
+        chunk.capacity >= size) {
+      chunk.idle_reclaims = 0;
       return &chunk;
+    }
   }
 
   Chunk chunk;
@@ -1432,6 +1436,20 @@ u64 VulkanUploader::record_acquires(const VkCommandBuffer graphics_cmd) {
 void VulkanUploader::reclaim() noexcept {
   const nx::scoped_lock lock(m_command_mutex);
   reclaim_locked();
+  // Only here: every other caller of reclaim_locked may hold a Chunk pointer.
+  usize kept = 0;
+  for (usize i = 0; i < m_chunks.size(); ++i) {
+    Chunk &chunk = m_chunks[i];
+    chunk.idle_reclaims = chunk.idle() ? chunk.idle_reclaims + 1 : 0;
+    if (chunk.idle_reclaims >= CHUNK_IDLE_RECLAIMS) {
+      vmaDestroyBuffer(m_allocator, chunk.buffer, chunk.alloc);
+      continue;
+    }
+    if (kept != i)
+      m_chunks[kept] = std::move(chunk);
+    ++kept;
+  }
+  m_chunks.resize(kept);
 }
 
 } // namespace nx::gfx::detail

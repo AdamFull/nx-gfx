@@ -14,6 +14,7 @@
 
 #include <atomic>
 #include <cstring>
+#include <optional>
 #include <span>
 #include <vector>
 
@@ -199,6 +200,44 @@ TEST_CASE("gfx: a readback's bytes survive a later readback of the same "
 
   gfx::destroy_buffer(dev, first);
   gfx::destroy_buffer(dev, second);
+}
+
+TEST_CASE("gfx: staging a live readback holds stays, and is freed some "
+          "frames after it is let go") {
+  Device fixture;
+  if (fixture.dev == nullptr)
+    SKIP_NO_DEVICE();
+  gfx::device &dev = *fixture.dev;
+
+  const std::vector<u8> bytes = pattern(3u * 1024u * 1024u, 9);
+  const gfx::buffer_handle buffer = source_buffer(dev, bytes);
+  REQUIRE(buffer.valid());
+  const usize before = gfx::upload_stats(dev).extra_buffers;
+  const auto run_frames = [&](const u32 count) {
+    for (u32 i = 0; i < count; ++i) {
+      REQUIRE(gfx::begin_headless_frame(dev) != nullptr);
+      REQUIRE(gfx::end_headless_frame(dev));
+    }
+  };
+
+  std::optional<gfx::readback_result> read =
+      gfx::read_buffer(dev, buffer, 0, bytes.size());
+  gfx::wait_upload(dev, read->ticket);
+  REQUIRE(gfx::upload_stats(dev).extra_buffers == before + 1);
+  run_frames(600);
+  CHECK(gfx::upload_stats(dev).extra_buffers == before + 1);
+  CHECK(std::memcmp(read->data, bytes.data(), bytes.size()) == 0);
+
+  read.reset();
+  u32 frames = 0;
+  while (gfx::upload_stats(dev).extra_buffers > before && frames < 600) {
+    run_frames(1);
+    ++frames;
+  }
+  CHECK(gfx::upload_stats(dev).extra_buffers == before);
+  CHECK(frames > 1u);
+
+  gfx::destroy_buffer(dev, buffer);
 }
 
 TEST_CASE("gfx: a readback sees what the frames before it wrote") {

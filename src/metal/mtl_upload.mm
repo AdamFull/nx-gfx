@@ -11,6 +11,10 @@ namespace {
 
 using Staging = MetalUploadState::Staging;
 
+/// Reclaims, about one a frame, a free staging buffer stays unused before it
+/// is released.
+constexpr u32 STAGING_IDLE_RECLAIMS = 240;
+
 u64 round_staging_size(const u64 bytes) noexcept {
   constexpr u64 MIN = 64u * 1024u;
   u64 size = MIN;
@@ -35,9 +39,10 @@ Staging acquire_staging(MetalDeviceState &state, const u64 bytes,
   }
 
   if (best != up.free_staging.size()) {
-    const Staging staging = up.free_staging[best];
+    Staging staging = up.free_staging[best];
     up.free_staging[best] = up.free_staging.back();
     up.free_staging.pop_back();
+    staging.idle_reclaims = 0;
     return staging;
   }
 
@@ -183,6 +188,7 @@ bool record_texture_copies(MetalDeviceState &state, const MetalTexture &texture,
   }
 
   up.bytes_staged += total;
+  up.bytes_uploaded += total;
   up.batch_staging.push_back(staging);
   return true;
 }
@@ -223,6 +229,21 @@ void uploader_reclaim(MetalDeviceState &state) noexcept {
   }
   while (up.in_flight.size() > kept)
     up.in_flight.pop_back();
+
+  kept = 0;
+  for (usize i = 0; i < up.free_staging.size(); ++i) {
+    Staging &staging = up.free_staging[i];
+    staging.idle_reclaims = staging.pinned() ? 0 : staging.idle_reclaims + 1;
+    if (staging.idle_reclaims >= STAGING_IDLE_RECLAIMS)
+      continue;
+    if (kept != i)
+      up.free_staging[kept] = std::move(staging);
+    ++kept;
+  }
+  @autoreleasepool {
+    while (up.free_staging.size() > kept)
+      up.free_staging.pop_back();
+  }
 }
 
 gfx::upload_ticket MetalUploader::upload_texture(const gfx::texture_handle handle,
@@ -299,6 +320,7 @@ gfx::upload_ticket MetalUploader::upload_buffer(const gfx::buffer_handle handle,
                      size:src.size()];
 
   up.bytes_staged += src.size();
+  up.bytes_uploaded += src.size();
   up.batch_staging.push_back(staging);
   return gfx::upload_ticket{up.submitted + 1};
 }
@@ -456,6 +478,7 @@ gfx::uploader_stats MetalUploader::stats() const noexcept {
   out.total_submits = up.submitted;
   out.completed_submits = up.completed.load(std::memory_order_acquire);
   out.ring_used = up.bytes_staged;
+  out.bytes_uploaded = up.bytes_uploaded;
   for (const Staging &staging : up.free_staging)
     out.ring_capacity += staging.capacity;
   for (const Staging &staging : up.batch_staging)

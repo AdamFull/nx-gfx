@@ -174,6 +174,7 @@ struct MetalUploadState {
     /// where a CPU read costs an uncached fetch per byte. Hence separate pools.
     bool host_read = false;
     nx::shared_ptr<gfx::staging_pin> pin;
+    u32 idle_reclaims = 0;
 
     [[nodiscard]] bool pinned() const noexcept { return pin.use_count() > 1; }
   };
@@ -202,6 +203,7 @@ struct MetalUploadState {
   u64 submitted = 0;
   std::atomic<u64> completed{0};
   u64 bytes_staged = 0;
+  u64 bytes_uploaded = 0;
 };
 
 /// One window's layer, or a texture of the device's own that nothing presents.

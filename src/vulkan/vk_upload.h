@@ -75,8 +75,12 @@ private:
     u64 gfx_value = 0;
     bool host_read = false;
     nx::shared_ptr<gfx::staging_pin> pin;
+    u32 idle_reclaims = 0;
 
     [[nodiscard]] bool pinned() const noexcept { return pin.use_count() > 1; }
+    [[nodiscard]] bool idle() const noexcept {
+      return value == 0 && gfx_value == 0 && !pinned();
+    }
   };
 
   /// Bytes a graphics replay reads are held by `gfx_value` on the device
