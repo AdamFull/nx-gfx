@@ -5,6 +5,8 @@ project(nx_gfx LANGUAGES C CXX)
 # Slang shader library. Its public headers are include/nx/gfx/; src/ is
 # private and includes itself from this directory ("src/vulkan/...").
 option(NX_GFX_TESTS "Build nx_gfx_tests (on nx-foundation's nxtest)" ${PROJECT_IS_TOP_LEVEL})
+option(NX_GFX_TESTS_WITHOUT_SHADERS
+        "Skip, rather than fail, the nx_gfx_tests cases whose shaders need slangc" OFF)
 
 if (PROJECT_IS_TOP_LEVEL)
     set(CMAKE_CXX_STANDARD 20)

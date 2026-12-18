@@ -39,9 +39,14 @@ nx_gfx_compile_slang(nx_gfx_test_shaders "${NX_GFX_TEST_SHADERS}" ""
         "${CMAKE_CURRENT_SOURCE_DIR}/shaders/ray_trace.slang")
 if (TARGET nx_gfx_test_shaders)
     add_dependencies(nx_gfx_tests nx_gfx_test_shaders)
-    # Their shaders are built, so one missing fails (SKIP_UNBUILT).
-    target_compile_definitions(nx_gfx_tests PRIVATE NXTEST_INPUTS_BUILT=1)
     set_target_properties(nx_gfx_test_shaders PROPERTIES FOLDER "nx-gfx")
+endif ()
+# A shader case that finds its shader missing fails (SKIP_UNBUILT), slangc or
+# not, unless the configuration says it goes without.
+if (NOT NX_GFX_TESTS_WITHOUT_SHADERS)
+    target_compile_definitions(nx_gfx_tests PRIVATE NXTEST_INPUTS_BUILT=1)
+elseif (NOT TARGET nx_gfx_test_shaders)
+    message(WARNING "nx_gfx_tests skips its shader cases: slangc not found")
 endif ()
 set_target_properties(nx_gfx_tests PROPERTIES FOLDER "nx-gfx")
 
