@@ -708,13 +708,21 @@ public:
   [[nodiscard]] VkPhysicalDevice vk_physical_device() const noexcept {
     return m_physical_device;
   }
-  /// Held around every submit and present to @p queue's VkQueue, which the
-  /// host must synchronize: the frame, the uploader and native code all
-  /// submit, and queues of different types may be one VkQueue. Held across a
-  /// wait only by present, which may block on the display, and by wait_idle,
-  /// which takes every one in index order.
+  /// Held around every submit to @p queue's VkQueue, which the host must
+  /// synchronize: the frame, the uploader and native code all submit, and
+  /// queues of different types may be one VkQueue. Held across a wait only by
+  /// wait_idle, which takes every one in index order.
   [[nodiscard]] nx::mutex &queue_lock(const gfx::queue_type queue) noexcept {
     return m_queue_locks[m_queue_lock_of[nx::cast<usize>(queue)]];
+  }
+  /// The queue present() uses: a second queue of the graphics family when it
+  /// has one, so waiting on the display holds up no submit; else the graphics
+  /// queue, whose lock present then holds across that wait.
+  [[nodiscard]] VkQueue present_queue() const noexcept {
+    return m_present_queue;
+  }
+  [[nodiscard]] nx::mutex &present_lock() noexcept {
+    return m_queue_locks[m_present_lock];
   }
   [[nodiscard]] VkQueue graphics_queue() const noexcept {
     return m_queues[nx::cast<usize>(gfx::queue_type::Graphics)];
@@ -961,9 +969,12 @@ private:
   u32 m_queue_families[nx::cast<usize>(gfx::queue_type::Count)] = {};
   nx::fixed_vector<u32, nx::cast<usize>(gfx::queue_type::Count)>
       m_distinct_families;
-  nx::mutex m_queue_locks[nx::cast<usize>(gfx::queue_type::Count)];
+  /// One for each queue type, then the present queue's.
+  nx::mutex m_queue_locks[nx::cast<usize>(gfx::queue_type::Count) + 1];
   /// Which lock each queue type takes: the first type with the same VkQueue.
   u8 m_queue_lock_of[nx::cast<usize>(gfx::queue_type::Count)] = {0, 1, 2};
+  VkQueue m_present_queue = VK_NULL_HANDLE;
+  u8 m_present_lock = 0;
 
   struct ClientQueue {
     const gfx::native_device_client *client = nullptr;

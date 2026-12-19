@@ -1142,10 +1142,8 @@ bool VulkanDevice::end_frame() {
     {
       NX_PROFILE_ZONE("vk::present");
       nx::fiber::run_blocking([&] {
-        const nx::scoped_lock<nx::mutex> held(
-            queue_lock(gfx::queue_type::Graphics));
-        returned = m_vk.vkQueuePresentKHR(
-            m_queues[nx::cast<usize>(gfx::queue_type::Graphics)], &present);
+        const nx::scoped_lock<nx::mutex> held(present_lock());
+        returned = m_vk.vkQueuePresentKHR(present_queue(), &present);
       });
     }
     for (usize i = 0; i < presented.size(); ++i) {

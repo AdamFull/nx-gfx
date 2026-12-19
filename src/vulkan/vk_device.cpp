@@ -985,6 +985,8 @@ bool VulkanDevice::create_logical_device(
       m_distinct_families.push_back(family);
 
   constexpr f32 priority = 1.f;
+  constexpr f32 graphics_priorities[2] = {1.f, 1.f};
+  const bool own_present_queue = families[graphics].queueCount >= 2;
   nx::small_vector<VkDeviceQueueCreateInfo, 3> queue_infos;
   for (const u32 family : {graphics, compute, copy}) {
     bool duplicate = false;
@@ -996,8 +998,8 @@ bool VulkanDevice::create_logical_device(
 
     VkDeviceQueueCreateInfo info{VK_STRUCTURE_TYPE_DEVICE_QUEUE_CREATE_INFO};
     info.queueFamilyIndex = family;
-    info.queueCount = 1;
-    info.pQueuePriorities = &priority;
+    info.queueCount = family == graphics && own_present_queue ? 2 : 1;
+    info.pQueuePriorities = graphics_priorities;
     queue_infos.push_back(info);
   }
 
@@ -1368,6 +1370,17 @@ bool VulkanDevice::create_logical_device(
         break;
       }
   }
+
+  if (own_present_queue) {
+    m_vk.vkGetDeviceQueue(m_device, graphics, 1, &m_present_queue);
+    m_present_lock = nx::cast<u8>(gfx::queue_type::Count);
+  } else {
+    m_present_queue = m_queues[nx::cast<usize>(gfx::queue_type::Graphics)];
+    m_present_lock =
+        m_queue_lock_of[nx::cast<usize>(gfx::queue_type::Graphics)];
+  }
+  nx::logd(nx::log::rhi, "present: {}",
+           own_present_queue ? "its own queue" : "the graphics queue");
 
   for (ClientQueue &made : client_queues) {
     VkQueue queue = VK_NULL_HANDLE;

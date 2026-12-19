@@ -549,8 +549,11 @@ may ask for a queue of its own (`queue_family`), which the device makes only
 in a family none of its own queues use; `native(dev, client)` hands it back.
 Vulkan makes the host synchronize each queue, so every submit and present
 holds the queue's lock around the call alone; native code submits to a device
-queue through `vk::submit_graphics`, which takes it. A client's own queue is
-the client's to synchronize.
+queue through `vk::submit_graphics`, which takes it. Present, which may wait
+on the display, uses a second queue of the graphics family where the family
+has one, so that wait holds up no submit; with one graphics queue it holds the
+graphics queue's lock while it waits. A client's own queue is the client's to
+synchronize.
 
 `vk::wrap` adopts a 2D, single-mip Vulkan image shared (concurrent) with
 every family `vk::queue_families` lists, giving it a handle, a bindless slot
