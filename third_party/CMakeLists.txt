@@ -52,6 +52,10 @@ set(VULKAN_HEADERS_INSTALL_DIR "${CMAKE_CURRENT_SOURCE_DIR}/Vulkan-Headers"
 
 add_subdirectory(volk EXCLUDE_FROM_ALL)
 add_library(nx::volk ALIAS volk)
+# Imported into C++ modules, volk's C VkStructureType sits beside the C++ one
+# and LLVM writes a CodeView field list that continues into itself; lld's PDB
+# merge then never finishes.
+set_target_properties(volk PROPERTIES INTERPROCEDURAL_OPTIMIZATION OFF)
 
 add_subdirectory(VulkanMemoryAllocator EXCLUDE_FROM_ALL)
 add_library(nx::vma ALIAS VulkanMemoryAllocator)
