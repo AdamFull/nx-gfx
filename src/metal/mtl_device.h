@@ -60,6 +60,8 @@ public:
   void flush_batch() noexcept;
 
   [[nodiscard]] gfx::uploader_stats stats() const noexcept;
+  /// Staging is a free buffer or a new one, so no upload waits for it.
+  [[nodiscard]] bool ready(u64) const noexcept { return true; }
 
 private:
   friend class MetalDevice;

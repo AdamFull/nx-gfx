@@ -425,6 +425,42 @@ TEST_CASE("gfx: a query pool destroyed under a hold stays until the held work "
   CHECK_FALSE(gfx::read_timestamps(dev, pool, {&stamp, 1}));
 }
 
+TEST_CASE("gfx: an upload is not ready while the staging ring is full") {
+  Device fixture;
+  if (fixture.dev == nullptr)
+    SKIP_NO_DEVICE();
+  gfx::device &dev = *fixture.dev;
+
+  const u32 bytes = 12u * 1024u * 1024u;
+  const u64 ring = gfx::upload_stats(dev).ring_capacity;
+  REQUIRE(ring < 3u * bytes);
+  CHECK(gfx::upload_ready(dev, bytes));
+
+  // Recorded and not submitted, so the GPU can give none of it back yet.
+  const std::vector<u8> data = pattern(bytes, 7);
+  gfx::upload_ticket last;
+  for (u32 i = 0; i < 2; ++i) {
+    const gfx::buffer_handle buffer = gfx::create_buffer(
+        dev, {.name = "ring filler",
+              .size = bytes,
+              .usage = gfx::buffer_usage::CopyDst});
+    REQUIRE(buffer.valid());
+    last = gfx::upload_buffer(dev, buffer, 0, data,
+                              gfx::resource_state::CopySrc);
+    REQUIRE(last.valid());
+  }
+  const u64 submits = gfx::upload_stats(dev).total_submits;
+  CHECK_FALSE(gfx::upload_ready(dev, bytes));
+  CHECK(gfx::upload_ready(dev, 1024u));
+  // One past half the ring takes staging of its own.
+  CHECK(gfx::upload_ready(dev, ring));
+
+  // Asking submitted what holds the ring, so it comes back by itself.
+  CHECK(gfx::upload_stats(dev).total_submits > submits);
+  gfx::wait_upload(dev, last);
+  CHECK(gfx::upload_ready(dev, bytes));
+}
+
 TEST_CASE("gfx: uploads that overrun the staging ring wait for it and land") {
   Device fixture;
   if (fixture.dev == nullptr)

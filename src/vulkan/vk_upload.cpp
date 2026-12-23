@@ -19,6 +19,8 @@ constexpr u64 RING_CAPACITY = 32ull * 1024 * 1024;
 /// Reclaims, about one a frame, a staging chunk stays idle before it is freed.
 constexpr u32 CHUNK_IDLE_RECLAIMS = 240;
 constexpr u64 DEDICATED_UPLOAD_THRESHOLD = RING_CAPACITY / 2;
+/// What any copy's staging offset may have to be a multiple of.
+constexpr u64 WIDEST_COPY_ALIGNMENT = 16;
 
 /// Buffer-copy offset must be a multiple of both 4 and the format's block size;
 /// every gfx::format's block size is a power of two, so max(4, size) satisfies
@@ -409,22 +411,43 @@ void VulkanUploader::reclaim_locked() {
   m_device->copy_profiler().collect_host(m_inflight.empty() && !m_batch_open);
 }
 
+std::optional<u64>
+VulkanUploader::ring_fit(const u64 size, const u64 alignment) const noexcept {
+  u64 base = nx::align_up(m_ring_head, alignment);
+  const u64 offset = base % m_ring_capacity;
+  if (offset + size > m_ring_capacity)
+    base = (base - offset) + m_ring_capacity;
+  if ((base + size) - m_ring_tail > m_ring_capacity)
+    return std::nullopt;
+  return base;
+}
+
+bool VulkanUploader::ready(const u64 bytes) noexcept {
+  if (bytes >= DEDICATED_UPLOAD_THRESHOLD)
+    return true;
+  const nx::scoped_lock lock(m_command_mutex);
+  if (ring_fit(bytes, WIDEST_COPY_ALIGNMENT).has_value())
+    return true;
+  reclaim_locked();
+  if (ring_fit(bytes, WIDEST_COPY_ALIGNMENT).has_value())
+    return true;
+  // What the open batch holds comes back only once it is submitted.
+  if (m_batch_open)
+    flush_locked();
+  return false;
+}
+
 u8 *VulkanUploader::ring_alloc(const u64 size, const u64 alignment,
                                u64 *out_offset, Marker &held) {
   if (size > m_ring_capacity)
     return nullptr;
 
   const auto try_alloc = [&](u64 &offset) -> bool {
-    u64 base = nx::align_up(m_ring_head, alignment);
-    u64 off = base % m_ring_capacity;
-    if (off + size > m_ring_capacity) {
-      base = (base - off) + m_ring_capacity;
-      off = 0;
-    }
-    if ((base + size) - m_ring_tail > m_ring_capacity)
+    const std::optional<u64> base = ring_fit(size, alignment);
+    if (!base.has_value())
       return false;
-    m_ring_head = base + size;
-    offset = off;
+    m_ring_head = *base + size;
+    offset = *base % m_ring_capacity;
     return true;
   };
 

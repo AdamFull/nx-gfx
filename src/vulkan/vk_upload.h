@@ -8,6 +8,7 @@
 #include "src/vulkan/vk_common.h"
 #include "src/vulkan/vk_mem_alloc_include.h"
 
+#include <optional>
 #include <span>
 
 namespace nx::gfx::detail {
@@ -55,6 +56,7 @@ public:
   void flush() noexcept;
 
   [[nodiscard]] gfx::uploader_stats stats() const noexcept;
+  [[nodiscard]] bool ready(u64 bytes) noexcept;
 
   void flush_batch() noexcept;
   /// Records queue-ownership acquire barriers for the copies finished since the
@@ -166,6 +168,9 @@ private:
   VkCommandBuffer ensure_batch();
   void flush_locked();
   void reclaim_locked();
+  /// Where on the ring's running head @p size bytes fit, if they do now.
+  [[nodiscard]] std::optional<u64> ring_fit(u64 size,
+                                            u64 alignment) const noexcept;
   u8 *ring_alloc(u64 size, u64 alignment, u64 *out_offset, Marker &held);
   /// The upload bodies, under m_command_mutex; @p held as for
   /// acquire_upload_staging.

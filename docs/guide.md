@@ -361,7 +361,9 @@ slot, and a base-mip change queued for either texture stays with its image.
 `upload_texture`, `upload_buffer` and `clear_buffer` go through the device's
 copy queue (or the graphics queue where there is none) and return an
 `upload_ticket`; `upload_complete`, `wait_upload` and `wait_uploads` observe
-them, and `upload_stats` counts the work. Where the copy queue is a family of
+them, and `upload_stats` counts the work. An upload that finds the staging
+ring full waits for the GPU to give some back; `upload_ready` says whether one
+of a size would, for a caller that can leave it to a later frame. Where the copy queue is a family of
 its own, an upload into a texture or buffer it has already handed to the
 frames is recorded into the next frame instead, behind the frames that use
 it, and its ticket is complete at once. `flush_uploads` pushes queued

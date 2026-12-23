@@ -130,5 +130,9 @@ void wait_upload(device &dev, upload_ticket ticket) noexcept;
 /// Submits every queued upload and waits for all of them.
 void wait_uploads(device &dev) noexcept;
 [[nodiscard]] uploader_stats upload_stats(device &dev) noexcept;
+/// Whether an upload of @p bytes gets its staging now. One that does not waits
+/// for the GPU inside upload_texture or upload_buffer; a frame that can upload
+/// it later asks first.
+[[nodiscard]] bool upload_ready(device &dev, u64 bytes) noexcept;
 
 } // namespace nx::gfx
