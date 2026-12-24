@@ -40,6 +40,26 @@ struct gpu_memory_stats {
 
 enum class gpu_resource_kind : u8 { Buffer, Texture, MemoryHeap };
 
+/// The live resources of one kind made under one name.
+struct gpu_resource_group {
+  u64 bytes = 0;
+  u32 count = 0;
+  gpu_resource_kind kind = gpu_resource_kind::Buffer;
+  u8 name_size = 0;
+  /// A longer name is cut; not terminated.
+  char name[GPU_RESOURCE_NAME_BYTES] = {};
+
+  [[nodiscard]] nx::string_view text() const noexcept {
+    return {name, name_size};
+  }
+};
+
+/// Fills @p out with the groups that hold the most memory, the largest first,
+/// and returns how many it wrote. From any thread; it walks every live
+/// resource, so for diagnosis rather than each frame.
+[[nodiscard]] usize largest_resources(device &dev,
+                                      std::span<gpu_resource_group> out);
+
 struct gpu_resource_event {
   /// On nx::os::ticks_ns's clock. A destruction comes when the GPU has finished
   /// with the resource, not when destroy_ was called.

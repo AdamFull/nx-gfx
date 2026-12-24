@@ -211,6 +211,48 @@ TEST_CASE("gpu memory: a long name is cut, and a name may be empty") {
   gfx::set_resource_events(device, false);
 }
 
+TEST_CASE("gpu memory: the largest live resources are grouped by name") {
+  nx::gfx::test::OwnedDevice owned;
+  if (!owned.init({.application_name = "nx gpu memory tests"}))
+    SKIP_NO_DEVICE();
+  gfx::device &device = owned;
+
+  constexpr u64 MIB = 1024 * 1024;
+  const gfx::buffer_handle one = some_buffer(device, "a pair", 40 * MIB);
+  const gfx::buffer_handle two = some_buffer(device, "a pair", 40 * MIB);
+  const gfx::buffer_handle single = some_buffer(device, "a single", 60 * MIB);
+  REQUIRE(one.valid());
+  REQUIRE(two.valid());
+  REQUIRE(single.valid());
+
+  const auto find = [&device](const nx::string_view name) {
+    nx::vector<gfx::gpu_resource_group> groups(256);
+    groups.resize(
+        gfx::largest_resources(device, {groups.data(), groups.size()}));
+    for (usize i = 1; i < groups.size(); ++i)
+      CHECK(groups[i - 1].bytes >= groups[i].bytes);
+    for (const gfx::gpu_resource_group &group : groups)
+      if (group.text() == name)
+        return group;
+    return gfx::gpu_resource_group{};
+  };
+  CHECK(find("a pair").count == 2u);
+  CHECK(find("a pair").bytes >= 80 * MIB);
+  CHECK(find("a pair").kind == gfx::gpu_resource_kind::Buffer);
+  CHECK(find("a single").count == 1u);
+
+  gfx::gpu_resource_group first[1];
+  REQUIRE(gfx::largest_resources(device, first) == 1u);
+  CHECK(first[0].text() == "a pair");
+
+  gfx::destroy_buffer(device, one);
+  gfx::destroy_buffer(device, single);
+  settle(device);
+  CHECK(find("a pair").count == 1u);
+  CHECK(find("a single").count == 0u);
+  gfx::destroy_buffer(device, two);
+}
+
 TEST_CASE("gpu memory: uploads add up") {
   nx::gfx::test::OwnedDevice owned;
   if (!owned.init({.application_name = "nx gpu memory tests"}))

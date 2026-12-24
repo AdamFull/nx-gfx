@@ -337,6 +337,10 @@ public:
   [[nodiscard]] gfx::gpu_memory_stats memory_stats() const noexcept {
     return {};
   }
+  [[nodiscard]] usize
+  largest_resources(std::span<gfx::gpu_resource_group>) noexcept {
+    return 0;
+  }
   void set_resource_events(bool) noexcept {}
   [[nodiscard]] usize
   read_resource_events(std::span<gfx::gpu_resource_event>) noexcept {

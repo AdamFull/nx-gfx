@@ -583,6 +583,10 @@ gpu_memory_stats memory_stats(device &dev) noexcept {
   return be(dev).memory_stats();
 }
 
+usize largest_resources(device &dev, const std::span<gpu_resource_group> out) {
+  return be(dev).largest_resources(out);
+}
+
 void set_resource_events(device &dev, const bool on) noexcept {
   be(dev).set_resource_events(on);
 }

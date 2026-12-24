@@ -791,6 +791,10 @@ public:
     return m_gpu_markers;
   }
   [[nodiscard]] gfx::gpu_memory_stats memory_stats() const noexcept;
+  [[nodiscard]] usize
+  largest_resources(const std::span<gfx::gpu_resource_group> out) {
+    return m_ledger.largest(out);
+  }
   void set_resource_events(const bool on) noexcept { m_ledger.set_events(on); }
   [[nodiscard]] usize
   read_resource_events(const std::span<gfx::gpu_resource_event> out) noexcept {
