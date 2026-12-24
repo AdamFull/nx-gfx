@@ -245,8 +245,9 @@ not part of a pipeline's identity.
 `device_desc::pipeline_cache_path` is where the driver's cache (Vulkan) or
 binary archive (Metal) lives between runs; `save_pipeline_cache` writes it,
 from any thread, as destroying the device does, through a temporary beside it
-and one rename. On Vulkan a cache the size last loaded or saved is not
-written again: a cache only grows. Compiles wait from a save's size query
+and one rename. Vulkan reads the file on a thread of its own while it makes the
+instance and the device, and does not write a cache of the size last loaded or
+saved again: a cache only grows. Compiles wait from a save's size query
 through its copy, and only then: one that added between them would make
 NVIDIA's driver write past the size asked for, where the spec cuts the copy
 (`VK_INCOMPLETE`), and Intel Arc's driver faults reading a cache while a

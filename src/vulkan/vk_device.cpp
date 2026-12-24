@@ -1588,11 +1588,13 @@ bool VulkanDevice::init(const gfx::device_desc &desc) {
       nx::os::environment_variable("NX_GFX_PIPELINE_STATISTICS").has_value() ||
       !m_pipeline_representations.empty();
 #endif
+  m_pipeline_cache_limit = pipeline_cache_limit(desc.max_pipeline_cache_size);
+  pipeline_cache_reader cache_file(desc.pipeline_cache_path,
+                                   m_pipeline_cache_limit);
   if (!create_instance(desc) || !select_physical_device() ||
       !create_logical_device(desc.native_clients) || !create_allocator() ||
       !create_bindless_heap() || !create_default_sampler() ||
-      !create_pipeline_cache(desc.pipeline_cache_path,
-                             desc.max_pipeline_cache_size)) {
+      !create_pipeline_cache(desc.pipeline_cache_path, cache_file)) {
     if (m_init_error.empty())
       m_init_error =
           "The Vulkan graphics device could not be initialized. See the log "

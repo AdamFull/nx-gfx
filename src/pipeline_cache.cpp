@@ -96,6 +96,18 @@ pipeline_cache_bytes read_pipeline_cache(const nx::string_view path,
   return bytes;
 }
 
+pipeline_cache_reader::pipeline_cache_reader(const nx::string_view path,
+                                             const u64 limit)
+    : m_path(path), m_limit(limit),
+      m_thread([this] { m_bytes = read_pipeline_cache(m_path, m_limit); },
+               {.name = "nx-gfx-cache"}) {}
+
+pipeline_cache_bytes pipeline_cache_reader::take() {
+  if (m_thread.joinable())
+    m_thread.join();
+  return std::move(m_bytes);
+}
+
 void refuse_pipeline_cache(const nx::string_view path, const u64 size,
                            const nx::string_view reason) {
   nx::logw(nx::log::rhi,

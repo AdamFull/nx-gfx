@@ -238,14 +238,12 @@ cache_header_problem(const std::span<const u8> data,
 } // namespace
 
 bool VulkanDevice::create_pipeline_cache(const nx::string_view path,
-                                         const u64 max_size) {
+                                         pipeline_cache_reader &file) {
   m_pipeline_cache_path = path;
-  m_pipeline_cache_limit = pipeline_cache_limit(max_size);
 
   VkPipelineCacheCreateInfo info{VK_STRUCTURE_TYPE_PIPELINE_CACHE_CREATE_INFO};
   {
-    const pipeline_cache_bytes initial =
-        read_pipeline_cache(path, m_pipeline_cache_limit);
+    const pipeline_cache_bytes initial = file.take();
     VkPhysicalDeviceProperties props{};
     m_vki.vkGetPhysicalDeviceProperties(m_physical_device, &props);
     const nx::string_view problem =

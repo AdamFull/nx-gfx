@@ -1,6 +1,8 @@
 #pragma once
 
+#include "core/foundation/strings/utf8_string.h"
 #include "core/foundation/strings/utf8_string_view.h"
+#include "core/foundation/threading/thread.h"
 #include "nx/gfx/types.h"
 
 #include <utility>
@@ -57,6 +59,25 @@ private:
 /// read is refused with a warning.
 [[nodiscard]] pipeline_cache_bytes read_pipeline_cache(nx::string_view path,
                                                        u64 limit);
+
+/// read_pipeline_cache on a thread of its own, from when it is made: a file of
+/// a hundred megabytes and more is read while the device is made.
+class pipeline_cache_reader {
+public:
+  pipeline_cache_reader(nx::string_view path, u64 limit);
+
+  pipeline_cache_reader(const pipeline_cache_reader &) = delete;
+  pipeline_cache_reader &operator=(const pipeline_cache_reader &) = delete;
+
+  /// Waits for the read and hands its bytes over.
+  [[nodiscard]] pipeline_cache_bytes take();
+
+private:
+  nx::string m_path;
+  u64 m_limit = 0;
+  pipeline_cache_bytes m_bytes;
+  nx::thread m_thread;
+};
 
 /// Warns that the backend refused @p size bytes of cache read from @p path
 /// for @p reason: the device starts empty and its next save replaces the
