@@ -21,6 +21,9 @@ class MetalDevice;
 
 struct MetalDeviceState;
 
+/// Metal's driver comes with the system framework.
+struct DriverWarmup {};
+
 /// Asynchronous GPU upload and readback. Uploads are
 /// batched: a call records a blit and returns a ticket, but nothing is
 /// committed until the batch flushes (once per frame, or on flush()/wait()).

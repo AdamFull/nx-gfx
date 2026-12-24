@@ -10,6 +10,13 @@
 
 namespace nx::gfx {
 
+struct driver_warmup::state {
+  detail::BackendDriverWarmup backend;
+};
+
+driver_warmup::driver_warmup() : m_state(nx::make_unique<state>()) {}
+driver_warmup::~driver_warmup() = default;
+
 namespace {
 
 using access = detail::backend_access;

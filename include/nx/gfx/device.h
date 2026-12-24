@@ -1,5 +1,6 @@
 #pragma once
 
+#include "core/foundation/core/foundation.h"
 #include "core/foundation/core/result.h"
 #include "nx/gfx/crash.h"
 #include "nx/gfx/native.h"
@@ -186,6 +187,24 @@ struct device_init_error {
   device_init_report report;
   /// What is missing, or what failed.
   nx::string message;
+};
+
+/// Loads the system's graphics driver on a thread of its own, from when it is
+/// made: most of create_device's time goes there. Make one as early as the
+/// process can, and drop it once the device is made; while it lives the
+/// driver stays loaded. Failure shows only in create_device.
+class driver_warmup {
+public:
+  driver_warmup();
+  /// Waits for the load.
+  ~driver_warmup();
+
+  driver_warmup(const driver_warmup &) = delete;
+  driver_warmup &operator=(const driver_warmup &) = delete;
+
+private:
+  struct state;
+  nx::unique_ptr<state> m_state;
 };
 
 /// Makes a device on the calling thread, which owns it from then on.

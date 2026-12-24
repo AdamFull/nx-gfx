@@ -23,7 +23,9 @@ what spans them.
 `nx::result<device *, device_init_error>`: `report.failure` is `Unsupported`
 when the graphics stack lacks the capability floor, `Failed` when a
 compatible stack did not initialize, and `message` says what. `destroy_device`
-waits for the GPU, then frees everything. A device has no reference count:
+waits for the GPU, then frees everything. A `driver_warmup` made at the top of
+the process loads the driver on its own thread meanwhile, which is most of
+what `create_device` waits for. A device has no reference count:
 the thread dropping the last reference would destroy swapchains the owner
 thread owns.
 

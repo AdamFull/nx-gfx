@@ -1,5 +1,6 @@
 #pragma once
 
+#include "core/foundation/threading/thread.h"
 #include "src/vulkan/vk_common.h"
 
 namespace nx::gfx::detail {
@@ -11,6 +12,24 @@ namespace nx::gfx::detail {
 
 /// The system loader's vkGetInstanceProcAddr, found once per process.
 [[nodiscard]] VkResult system_loader(PFN_vkGetInstanceProcAddr &out) noexcept;
+
+/// Holds an instance of the system loader's, made on a thread of its own: the
+/// loader unloads a driver no instance uses.
+class DriverWarmup {
+public:
+  DriverWarmup();
+  ~DriverWarmup();
+
+  DriverWarmup(const DriverWarmup &) = delete;
+  DriverWarmup &operator=(const DriverWarmup &) = delete;
+
+private:
+  void load() noexcept;
+
+  PFN_vkGetInstanceProcAddr m_resolve = nullptr;
+  VkInstance m_instance = VK_NULL_HANDLE;
+  nx::thread m_thread;
+};
 
 /// Loads @p instance's table through @p resolve.
 void load_instance_table(PFN_vkGetInstanceProcAddr resolve, VkInstance instance,
