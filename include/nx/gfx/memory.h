@@ -18,6 +18,10 @@ struct gpu_heap_stats {
   u64 used = 0;
   u64 budget = 0;
   u64 size = 0;
+  /// What the allocator took from the driver, and how much of that resources
+  /// fill; the driver's own share is what `used` has past `taken`.
+  u64 taken = 0;
+  u64 filled = 0;
   bool device_local = false;
 };
 

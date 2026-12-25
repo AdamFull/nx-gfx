@@ -72,6 +72,17 @@ TEST_CASE("gpu memory: heaps have a budget and buffers and textures are "
   CHECK(alive.buffers.bytes >= before.buffers.bytes + SIZE);
   CHECK(alive.textures.count == before.textures.count + 1);
   CHECK(alive.textures.bytes >= before.textures.bytes + 64 * 64 * 4);
+  u64 taken = 0;
+  u64 filled_before = 0;
+  u64 filled = 0;
+  for (u32 i = 0; i < alive.heap_count; ++i) {
+    CHECK(alive.heaps[i].filled <= alive.heaps[i].taken);
+    taken += alive.heaps[i].taken;
+    filled += alive.heaps[i].filled;
+    filled_before += before.heaps[i].filled;
+  }
+  CHECK(taken >= SIZE);
+  CHECK(filled >= filled_before + SIZE);
 
   gfx::destroy_buffer(device, buffer);
   gfx::destroy_texture(device, texture);

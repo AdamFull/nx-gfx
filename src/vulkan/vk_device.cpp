@@ -1500,6 +1500,9 @@ bool VulkanDevice::create_allocator() {
   if (m_routes.memory_budget)
     info.flags |= VMA_ALLOCATOR_CREATE_EXT_MEMORY_BUDGET_BIT;
 
+  // One small buffer keeps its whole block: VMA's default is 256 MiB.
+  info.preferredLargeHeapBlockSize = 32ull << 20;
+
   NX_VK_DEVICE_TRY(*this, vmaCreateAllocator(&info, &m_allocator));
   return true;
 }
@@ -1952,6 +1955,8 @@ gfx::gpu_memory_stats VulkanDevice::memory_stats() const noexcept {
     out.heaps[i] = {.used = budgets[i].usage,
                     .budget = budgets[i].budget,
                     .size = properties.memoryHeaps[i].size,
+                    .taken = budgets[i].statistics.blockBytes,
+                    .filled = budgets[i].statistics.allocationBytes,
                     .device_local = (properties.memoryHeaps[i].flags &
                                      VK_MEMORY_HEAP_DEVICE_LOCAL_BIT) != 0};
   m_ledger.totals(out);
