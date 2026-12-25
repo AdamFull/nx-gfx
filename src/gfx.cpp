@@ -10,6 +10,13 @@
 
 namespace nx::gfx {
 
+struct driver_warmup::state {
+  detail::BackendDriverWarmup backend;
+};
+
+driver_warmup::driver_warmup() : m_state(nx::make_unique<state>()) {}
+driver_warmup::~driver_warmup() = default;
+
 namespace {
 
 using access = detail::backend_access;
@@ -596,6 +603,10 @@ gpu_marker_stats gpu_markers_stats(const device &dev) noexcept {
 
 gpu_memory_stats memory_stats(device &dev) noexcept {
   return be(dev).memory_stats();
+}
+
+usize largest_resources(device &dev, const std::span<gpu_resource_group> out) {
+  return be(dev).largest_resources(out);
 }
 
 void set_resource_events(device &dev, const bool on) noexcept {

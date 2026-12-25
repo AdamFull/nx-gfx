@@ -29,6 +29,35 @@ VkResult system_loader(PFN_vkGetInstanceProcAddr &out) noexcept {
   return VK_SUCCESS;
 }
 
+DriverWarmup::DriverWarmup()
+    : m_thread([this] { load(); }, {.name = "nx-gfx-driver"}) {}
+
+DriverWarmup::~DriverWarmup() {
+  m_thread.join();
+  if (m_instance == VK_NULL_HANDLE)
+    return;
+  if (const auto destroy = reinterpret_cast<PFN_vkDestroyInstance>(
+          m_resolve(m_instance, "vkDestroyInstance")))
+    destroy(m_instance, nullptr);
+}
+
+void DriverWarmup::load() noexcept {
+  if (system_loader(m_resolve) != VK_SUCCESS)
+    return;
+  const auto create = reinterpret_cast<PFN_vkCreateInstance>(
+      m_resolve(VK_NULL_HANDLE, "vkCreateInstance"));
+  const VkInstanceCreateInfo info{VK_STRUCTURE_TYPE_INSTANCE_CREATE_INFO};
+  if (create == nullptr || create(&info, nullptr, &m_instance) != VK_SUCCESS) {
+    m_instance = VK_NULL_HANDLE;
+    return;
+  }
+  const auto enumerate = reinterpret_cast<PFN_vkEnumeratePhysicalDevices>(
+      m_resolve(m_instance, "vkEnumeratePhysicalDevices"));
+  u32 count = 0;
+  if (enumerate != nullptr)
+    (void)enumerate(m_instance, &count, nullptr);
+}
+
 void load_instance_table(const PFN_vkGetInstanceProcAddr resolve,
                          const VkInstance instance,
                          VolkInstanceTable &out) noexcept {

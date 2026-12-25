@@ -21,6 +21,9 @@ class MetalDevice;
 
 struct MetalDeviceState;
 
+/// Metal's driver comes with the system framework.
+struct DriverWarmup {};
+
 /// Asynchronous GPU upload and readback. Uploads are
 /// batched: a call records a blit and returns a ticket, but nothing is
 /// committed until the batch flushes (once per frame, or on flush()/wait()).
@@ -336,6 +339,10 @@ public:
 
   [[nodiscard]] gfx::gpu_memory_stats memory_stats() const noexcept {
     return {};
+  }
+  [[nodiscard]] usize
+  largest_resources(std::span<gfx::gpu_resource_group>) noexcept {
+    return 0;
   }
   void set_resource_events(bool) noexcept {}
   [[nodiscard]] usize

@@ -16,6 +16,7 @@
 #include "nx/gfx/reflection.h"
 #include "nx/gfx/types.h"
 #include "nx/gfx/vulkan.h"
+#include "src/pipeline_cache.h"
 #include "src/vulkan/vk_breadcrumbs.h"
 #include "src/vulkan/vk_common.h"
 #include "src/vulkan/vk_gpu_crash.h"
@@ -818,6 +819,10 @@ public:
     return m_gpu_markers;
   }
   [[nodiscard]] gfx::gpu_memory_stats memory_stats() const noexcept;
+  [[nodiscard]] usize
+  largest_resources(const std::span<gfx::gpu_resource_group> out) {
+    return m_ledger.largest(out);
+  }
   void set_resource_events(const bool on) noexcept { m_ledger.set_events(on); }
   [[nodiscard]] usize
   read_resource_events(const std::span<gfx::gpu_resource_event> out) noexcept {
@@ -899,7 +904,7 @@ private:
                                      VkDeviceSize alignment,
                                      nx::string_view name);
   void destroy_bindless() noexcept;
-  bool create_pipeline_cache(nx::string_view path, u64 max_size);
+  bool create_pipeline_cache(nx::string_view path, pipeline_cache_reader &file);
   bool create_frame_contexts(u32 frames_in_flight);
 
   bool m_headless_frame = false;

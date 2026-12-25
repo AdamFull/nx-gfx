@@ -1,5 +1,6 @@
 #pragma once
 
+#include "core/foundation/containers/hash_map.h"
 #include "core/foundation/threading/sync.h"
 #include "nx/gfx/memory.h"
 
@@ -23,6 +24,7 @@ public:
     return m_dropped.load(std::memory_order_relaxed);
   }
   void totals(gpu_memory_stats &out) const noexcept;
+  [[nodiscard]] usize largest(std::span<gpu_resource_group> out);
 
 private:
   struct Live {
@@ -34,6 +36,9 @@ private:
             bool created) noexcept;
 
   Live m_live[3];
+  nx::mutex m_named_lock;
+  /// By kind, then id; each entry is a group of one.
+  nx::flat_hash_map<u64, gpu_resource_group> m_named[3];
   std::atomic<bool> m_on{false};
   std::atomic<u64> m_dropped{0};
   nx::mutex m_lock;

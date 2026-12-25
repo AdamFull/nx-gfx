@@ -133,4 +133,21 @@ TEST_CASE("rhi devices: a device on a custom driver leaves the calls of a "
   two_devices(true);
 }
 
+TEST_CASE("driver warm-up: a device is made during one, after one, and "
+          "outlives it") {
+  auto warmup = nx::make_unique<gfx::driver_warmup>();
+  OwnedDevice during;
+  if (!during.init({.application_name = "warm-up"}))
+    SKIP_NO_DEVICE();
+  warmup.reset();
+  exercise(during);
+
+  {
+    const gfx::driver_warmup dropped_at_once;
+  }
+  OwnedDevice after;
+  REQUIRE(after.init({.application_name = "warm-up"}));
+  exercise(after);
+}
+
 #endif

@@ -23,7 +23,9 @@ what spans them.
 `nx::result<device *, device_init_error>`: `report.failure` is `Unsupported`
 when the graphics stack lacks the capability floor, `Failed` when a
 compatible stack did not initialize, and `message` says what. `destroy_device`
-waits for the GPU, then frees everything. A device has no reference count:
+waits for the GPU, then frees everything. A `driver_warmup` made at the top of
+the process loads the driver on its own thread meanwhile, which is most of
+what `create_device` waits for. A device has no reference count:
 the thread dropping the last reference would destroy swapchains the owner
 thread owns.
 
@@ -250,8 +252,9 @@ not part of a pipeline's identity.
 `device_desc::pipeline_cache_path` is where the driver's cache (Vulkan) or
 binary archive (Metal) lives between runs; `save_pipeline_cache` writes it,
 from any thread, as destroying the device does, through a temporary beside it
-and one rename. On Vulkan a cache the size last loaded or saved is not
-written again: a cache only grows. Compiles wait from a save's size query
+and one rename. Vulkan reads the file on a thread of its own while it makes the
+instance and the device, and does not write a cache of the size last loaded or
+saved again: a cache only grows. Compiles wait from a save's size query
 through its copy, and only then: one that added between them would make
 NVIDIA's driver write past the size asked for, where the spec cuts the copy
 (`VK_INCOMPLETE`), and Intel Arc's driver faults reading a cache while a
@@ -345,7 +348,11 @@ counts under the heap. On Vulkan, where the device has
 `VK_EXT_memory_budget`, used and budget are the driver's figures for the
 whole process (its swapchain and the driver's own allocations too, as the
 OS counts them), fetched again each frame; without it, the allocator's own
-blocks. `set_resource_events(dev, true)` (off by default)
+blocks. `taken` is what the allocator holds of a heap and `filled` how much of
+that resources fill: far apart, a few small resources keep whole blocks.
+`largest_resources(dev, out)` names what holds the most: the live
+resources of one kind and name count together, largest first. It walks them
+all, so it is for diagnosis. `set_resource_events(dev, true)` (off by default)
 keeps an event per creation and destruction: kind, bytes, an id shared by
 both, a name cut to 46 bytes, and a time on `ticks_ns`; a destruction is
 stamped when the GPU has finished with the resource. `read_resource_events`

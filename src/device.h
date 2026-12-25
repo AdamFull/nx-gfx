@@ -5,10 +5,12 @@
 
 #if defined(NX_RHI_VULKAN)
 #include "src/vulkan/vk_device.h"
+#include "src/vulkan/vk_loader.h"
 
 namespace nx::gfx::detail {
 using BackendDevice = VulkanDevice;
 using BackendCommandContext = VulkanCommandContext;
+using BackendDriverWarmup = DriverWarmup;
 } // namespace nx::gfx::detail
 
 #elif defined(NX_RHI_METAL)
@@ -17,6 +19,7 @@ using BackendCommandContext = VulkanCommandContext;
 namespace nx::gfx::detail {
 using BackendDevice = MetalDevice;
 using BackendCommandContext = MetalCommandContext;
+using BackendDriverWarmup = DriverWarmup;
 } // namespace nx::gfx::detail
 
 #else

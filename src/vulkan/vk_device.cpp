@@ -1500,6 +1500,9 @@ bool VulkanDevice::create_allocator() {
   if (m_routes.memory_budget)
     info.flags |= VMA_ALLOCATOR_CREATE_EXT_MEMORY_BUDGET_BIT;
 
+  // One small buffer keeps its whole block: VMA's default is 256 MiB.
+  info.preferredLargeHeapBlockSize = 32ull << 20;
+
   NX_VK_DEVICE_TRY(*this, vmaCreateAllocator(&info, &m_allocator));
   return true;
 }
@@ -1588,11 +1591,13 @@ bool VulkanDevice::init(const gfx::device_desc &desc) {
       nx::os::environment_variable("NX_GFX_PIPELINE_STATISTICS").has_value() ||
       !m_pipeline_representations.empty();
 #endif
+  m_pipeline_cache_limit = pipeline_cache_limit(desc.max_pipeline_cache_size);
+  pipeline_cache_reader cache_file(desc.pipeline_cache_path,
+                                   m_pipeline_cache_limit);
   if (!create_instance(desc) || !select_physical_device() ||
       !create_logical_device(desc.native_clients) || !create_allocator() ||
       !create_bindless_heap() || !create_default_sampler() ||
-      !create_pipeline_cache(desc.pipeline_cache_path,
-                             desc.max_pipeline_cache_size)) {
+      !create_pipeline_cache(desc.pipeline_cache_path, cache_file)) {
     if (m_init_error.empty())
       m_init_error =
           "The Vulkan graphics device could not be initialized. See the log "
@@ -1950,6 +1955,8 @@ gfx::gpu_memory_stats VulkanDevice::memory_stats() const noexcept {
     out.heaps[i] = {.used = budgets[i].usage,
                     .budget = budgets[i].budget,
                     .size = properties.memoryHeaps[i].size,
+                    .taken = budgets[i].statistics.blockBytes,
+                    .filled = budgets[i].statistics.allocationBytes,
                     .device_local = (properties.memoryHeaps[i].flags &
                                      VK_MEMORY_HEAP_DEVICE_LOCAL_BIT) != 0};
   m_ledger.totals(out);
