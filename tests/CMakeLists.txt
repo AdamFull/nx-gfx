@@ -19,6 +19,7 @@ add_executable(nx_gfx_tests
         test_pipeline_compiler.cpp
         test_ray.cpp
         test_spirv.cpp
+        test_texture_parts.cpp
         test_two_devices.cpp
         test_wrap.cpp
         validation_errors.h)
@@ -36,7 +37,8 @@ nx_gfx_compile_slang(nx_gfx_test_shaders "${NX_GFX_TEST_SHADERS}" ""
         "${CMAKE_CURRENT_SOURCE_DIR}/shaders/native_read.slang"
         "${CMAKE_CURRENT_SOURCE_DIR}/shaders/ray_scene.slang"
         "${CMAKE_CURRENT_SOURCE_DIR}/shaders/ray_scene_software.slang"
-        "${CMAKE_CURRENT_SOURCE_DIR}/shaders/ray_trace.slang")
+        "${CMAKE_CURRENT_SOURCE_DIR}/shaders/ray_trace.slang"
+        "${CMAKE_CURRENT_SOURCE_DIR}/shaders/texture_parts.slang")
 if (TARGET nx_gfx_test_shaders)
     add_dependencies(nx_gfx_tests nx_gfx_test_shaders)
     set_target_properties(nx_gfx_test_shaders PROPERTIES FOLDER "nx-gfx")

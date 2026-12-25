@@ -184,6 +184,39 @@ void free_rw_slot(MetalDeviceState &state, const u32 slot) noexcept {
   state.bindless.free_rw_slots.push_back(slot);
 }
 
+bool claim_texture_slot(MetalDeviceState &state, const u32 slot) noexcept {
+  BindlessHeap &heap = state.bindless;
+  const nx::scoped_lock<nx::mutex> held(heap.lock);
+  if (slot >= heap.max_textures - heap.part_high_water)
+    return false;
+  heap.texture_high_water = nx::max(heap.texture_high_water, slot + 1u);
+  return true;
+}
+
+u32 alloc_part_slot(MetalDeviceState &state) noexcept {
+  BindlessHeap &heap = state.bindless;
+  const nx::scoped_lock<nx::mutex> held(heap.lock);
+  if (!heap.free_part_slots.empty()) {
+    const u32 slot = heap.free_part_slots.back();
+    heap.free_part_slots.pop_back();
+    return slot;
+  }
+  if (heap.texture_high_water + heap.part_high_water >= heap.max_textures) {
+    nx::loge(log_rhi, "bindless: all {} texture slots taken",
+             heap.max_textures);
+    return BINDLESS_INVALID_INDEX;
+  }
+  return heap.max_textures - ++heap.part_high_water;
+}
+
+void free_part_slot(MetalDeviceState &state, const u32 slot) noexcept {
+  if (slot == BINDLESS_INVALID_INDEX)
+    return;
+  write_texture_descriptor(state, slot, nil);
+  const nx::scoped_lock<nx::mutex> held(state.bindless.lock);
+  state.bindless.free_part_slots.push_back(slot);
+}
+
 id<MTLTexture>
 alloc_bindless_texture(MetalDeviceState &state,
                        MTLTextureDescriptor *descriptor) noexcept {

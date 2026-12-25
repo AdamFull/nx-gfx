@@ -1,6 +1,7 @@
 
-#include "src/vulkan/vk_device.h"
 #include "src/barrier_range.h"
+#include "src/texture_part.h"
+#include "src/vulkan/vk_device.h"
 
 #include "core/foundation/diagnostics/diagnostic.h"
 #include "core/foundation/diagnostics/log.h"
@@ -72,6 +73,58 @@ VkImageViewCreateInfo sampled_view_info(const VulkanTexture &texture,
 VkImageViewCreateInfo storage_view_info(const VulkanTexture &texture,
                                         const u32 mip) noexcept {
   return flat_view_info(texture, mip);
+}
+
+namespace {
+
+/// @p part of @p texture as a view of @p kind, one layer of it being 2D.
+[[nodiscard]] VkImageViewCreateInfo
+part_view_info(const VulkanTexture &texture, const ViewKind kind,
+               const gfx::texture_part part) noexcept {
+  VkImageViewCreateInfo info = kind == ViewKind::Sampled
+                                   ? sampled_view_info(texture, 0)
+                                   : flat_view_info(texture, 0);
+  if (part.mip != gfx::texture_part::ALL) {
+    info.subresourceRange.baseMipLevel = part.mip;
+    info.subresourceRange.levelCount = 1;
+  }
+  if (part.layer != gfx::texture_part::ALL) {
+    info.viewType = VK_IMAGE_VIEW_TYPE_2D;
+    info.subresourceRange.baseArrayLayer = part.layer;
+    info.subresourceRange.layerCount = 1;
+  }
+  return info;
+}
+
+} // namespace
+
+const VulkanPartView *
+VulkanDevice::part_view(VulkanTexture &texture, const ViewKind kind,
+                        const gfx::texture_part part) noexcept {
+  for (const VulkanPartView &made : texture.parts)
+    if (made.kind == kind && made.part == part)
+      return &made;
+
+  const VkImageViewCreateInfo info = part_view_info(texture, kind, part);
+  VulkanPartView made{.kind = kind, .part = part};
+  if (NX_VK_DEVICE_CHECK(*this, m_vk.vkCreateImageView(m_device, &info, nullptr,
+                                                       &made.view)) !=
+      VK_SUCCESS)
+    return nullptr;
+  if (kind != ViewKind::Attachment) {
+    made.slot = kind == ViewKind::Storage ? alloc_rw_slot() : alloc_part_slot();
+    if (made.slot == BINDLESS_INVALID_INDEX) {
+      m_vk.vkDestroyImageView(m_device, made.view, nullptr);
+      return nullptr;
+    }
+    write_image_descriptor(kind, made.slot, info, made.view);
+  }
+  set_object_name(vk_handle_value(made.view), VK_OBJECT_TYPE_IMAGE_VIEW,
+                  nx::format("{}.mip{}.layer{}", texture.name,
+                             nx::cast<i32>(part.mip),
+                             nx::cast<i32>(part.layer)));
+  texture.parts.push_back(made);
+  return &texture.parts.back();
 }
 
 bool VulkanDevice::create_texture_views(VulkanTexture &texture,
@@ -575,6 +628,14 @@ VulkanDevice::texture_state(const gfx::texture_handle handle) const noexcept {
   return texture != nullptr ? texture->state : gfx::resource_state::Undefined;
 }
 
+gfx::texture_part_counts
+VulkanDevice::part_counts(const gfx::texture_handle handle) const noexcept {
+  const VulkanTexture *texture = m_textures.try_get(handle);
+  return texture != nullptr
+             ? gfx::texture_part_counts{texture->mip_levels, texture->layers}
+             : gfx::texture_part_counts{};
+}
+
 void VulkanDevice::set_texture_state(const gfx::texture_handle handle,
                                      const gfx::resource_state state) noexcept {
   if (VulkanTexture *texture = m_textures.try_get(handle))
@@ -778,6 +839,59 @@ u32 VulkanDevice::rw_texture_index(const gfx::texture_handle handle,
   return texture->uav_indices[mip];
 }
 
+u32 VulkanDevice::texture_index(const gfx::texture_handle handle,
+                                const gfx::texture_part part) noexcept {
+  VulkanTexture *const texture = m_textures.try_get(handle);
+  if (texture == nullptr || texture->srv == VK_NULL_HANDLE ||
+      !gfx::detail::has_part(part, texture->dimension, texture->mip_levels,
+                             texture->layers))
+    return BINDLESS_INVALID_INDEX;
+  const gfx::texture_part view = gfx::detail::sampled_part(
+      part, texture->dimension, texture->mip_levels, texture->layers);
+  if (view == gfx::texture_part{})
+    return nx::cast<u32>(handle.index());
+  const nx::scoped_lock<nx::mutex> held(m_parts_lock);
+  const VulkanPartView *const made =
+      part_view(*texture, ViewKind::Sampled, view);
+  return made != nullptr ? made->slot : BINDLESS_INVALID_INDEX;
+}
+
+u32 VulkanDevice::rw_texture_index(const gfx::texture_handle handle,
+                                   const gfx::texture_part part) noexcept {
+  VulkanTexture *const texture = m_textures.try_get(handle);
+  if (texture == nullptr || texture->uavs.empty() ||
+      !gfx::detail::has_part(part, texture->dimension, texture->mip_levels,
+                             texture->layers))
+    return BINDLESS_INVALID_INDEX;
+  const gfx::texture_part view =
+      gfx::detail::storage_part(part, texture->dimension, texture->layers);
+  if (view.layer == gfx::texture_part::ALL)
+    return texture->uav_indices[view.mip];
+  const nx::scoped_lock<nx::mutex> held(m_parts_lock);
+  const VulkanPartView *const made =
+      part_view(*texture, ViewKind::Storage, view);
+  return made != nullptr ? made->slot : BINDLESS_INVALID_INDEX;
+}
+
+VkImageView VulkanDevice::attachment_view(const gfx::texture_handle handle,
+                                          const u32 mip,
+                                          const u32 layer) noexcept {
+  VulkanTexture *const texture = m_textures.try_get(handle);
+  if (texture == nullptr)
+    return VK_NULL_HANDLE;
+  if (mip == 0 && layer == 0 && texture->layers == 1)
+    return texture->rtv;
+  const gfx::texture_part part{.mip = mip, .layer = layer};
+  if (texture->rtv == VK_NULL_HANDLE ||
+      !gfx::detail::has_part(part, texture->dimension, texture->mip_levels,
+                             texture->layers))
+    return VK_NULL_HANDLE;
+  const nx::scoped_lock<nx::mutex> held(m_parts_lock);
+  const VulkanPartView *const made =
+      part_view(*texture, ViewKind::Attachment, part);
+  return made != nullptr ? made->view : VK_NULL_HANDLE;
+}
+
 u32 VulkanDevice::sampler_index(
     const gfx::sampler_handle handle) const noexcept {
   return m_samplers.contains(handle) ? nx::cast<u32>(handle.index())
@@ -978,8 +1092,7 @@ void VulkanCommandContext::barrier(const gfx::texture_barrier *textures,
                                               texture->layers),
               "a barrier over part of a texture cannot track its state");
     if (tracking == gfx::state_tracking::Update && m_slot == nullptr &&
-        gfx::detail::covers_texture(desc, texture->mip_levels,
-                                    texture->layers))
+        gfx::detail::covers_texture(desc, texture->mip_levels, texture->layers))
       texture->state = desc.to;
   }
 
@@ -1020,6 +1133,8 @@ namespace {
 
 struct PassColor {
   const VulkanTexture *texture = nullptr;
+  VkImageView view = VK_NULL_HANDLE;
+  u32 mip = 0;
   const VulkanTexture *resolve = nullptr;
   VkAttachmentLoadOp load = VK_ATTACHMENT_LOAD_OP_DONT_CARE;
   VkAttachmentStoreOp store = VK_ATTACHMENT_STORE_OP_DONT_CARE;
@@ -1028,6 +1143,8 @@ struct PassColor {
 
 struct PassDepth {
   const VulkanTexture *texture = nullptr;
+  VkImageView view = VK_NULL_HANDLE;
+  u32 mip = 0;
   bool read_only = false;
   VkAttachmentLoadOp load = VK_ATTACHMENT_LOAD_OP_DONT_CARE;
   VkAttachmentStoreOp store = VK_ATTACHMENT_STORE_OP_DONT_CARE;
@@ -1045,7 +1162,7 @@ void begin_rendering(const VolkDeviceTable &vk, const VkCommandBuffer cmd,
   nx::fixed_vector<VkRenderingAttachmentInfo, MAX_COLOR_ATTACHMENTS> infos;
   for (const PassColor &color : colors) {
     VkRenderingAttachmentInfo info{VK_STRUCTURE_TYPE_RENDERING_ATTACHMENT_INFO};
-    info.imageView = color.texture->rtv;
+    info.imageView = color.view;
     info.imageLayout = VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL;
     info.loadOp = color.load;
     info.storeOp = color.store;
@@ -1061,7 +1178,7 @@ void begin_rendering(const VolkDeviceTable &vk, const VkCommandBuffer cmd,
   VkRenderingAttachmentInfo depth_info{
       VK_STRUCTURE_TYPE_RENDERING_ATTACHMENT_INFO};
   if (depth.texture != nullptr) {
-    depth_info.imageView = depth.texture->rtv;
+    depth_info.imageView = depth.view;
     depth_info.imageLayout =
         depth.read_only ? VK_IMAGE_LAYOUT_DEPTH_STENCIL_READ_ONLY_OPTIMAL
                         : VK_IMAGE_LAYOUT_DEPTH_STENCIL_ATTACHMENT_OPTIMAL;
@@ -1085,12 +1202,13 @@ void begin_rendering(const VolkDeviceTable &vk, const VkCommandBuffer cmd,
 }
 
 [[nodiscard]] FramebufferAttachment
-framebuffer_attachment(const VulkanTexture &texture) noexcept {
+framebuffer_attachment(const VulkanTexture &texture, const VkImageView view,
+                       const u32 mip) noexcept {
   return {.usage = texture.image_usage,
           .flags = texture.image_flags,
-          .width = texture.width,
-          .height = texture.height,
-          .layers = texture.layers,
+          .width = nx::max(texture.width >> mip, 1u),
+          .height = nx::max(texture.height >> mip, 1u),
+          .layers = view == texture.rtv ? texture.layers : 1u,
           .format = to_vk_format(texture.format)};
 }
 
@@ -1107,10 +1225,11 @@ framebuffer_attachment(const VulkanTexture &texture) noexcept {
   VkImageView views[MAX_PASS_ATTACHMENTS] = {};
   VkClearValue clears[MAX_PASS_ATTACHMENTS] = {};
   u32 count = 0;
-  const auto attach = [&](const VulkanTexture &texture,
-                          const VkClearValue clear) {
-    framebuffer_key.attachments[count] = framebuffer_attachment(texture);
-    views[count] = texture.rtv;
+  const auto attach = [&](const VulkanTexture &texture, const VkImageView view,
+                          const u32 mip, const VkClearValue clear) {
+    framebuffer_key.attachments[count] =
+        framebuffer_attachment(texture, view, mip);
+    views[count] = view;
     clears[count] = clear;
     ++count;
   };
@@ -1126,11 +1245,11 @@ framebuffer_attachment(const VulkanTexture &texture) noexcept {
                               color.resolve != nullptr
                                   ? to_vk_format(color.resolve->format)
                                   : VK_FORMAT_UNDEFINED};
-    attach(*color.texture, color.clear);
+    attach(*color.texture, color.view, color.mip, color.clear);
   }
   for (const PassColor &color : colors)
     if (color.resolve != nullptr)
-      attach(*color.resolve, {});
+      attach(*color.resolve, color.resolve->rtv, 0, {});
   if (depth.texture != nullptr) {
     pass_key.has_depth = true;
     pass_key.depth_read_only = depth.read_only;
@@ -1138,7 +1257,7 @@ framebuffer_attachment(const VulkanTexture &texture) noexcept {
                       .samples = samples_of(*depth.texture),
                       .load = depth.load,
                       .store = depth.store};
-    attach(*depth.texture, depth.clear);
+    attach(*depth.texture, depth.view, depth.mip, depth.clear);
   }
 
   framebuffer_key.pass = passes.pass(pass_key);
@@ -1186,13 +1305,21 @@ void VulkanCommandContext::begin_render_pass(
     if (texture == nullptr)
       continue;
 
-    if (width == 0 || height == 0) {
-      width = texture->width;
-      height = texture->height;
-    }
-
     PassColor color;
     color.texture = texture;
+    color.mip = attachment.mip_level;
+    color.view = m_device->attachment_view(
+        attachment.texture, attachment.mip_level, attachment.base_layer);
+    if (color.view == VK_NULL_HANDLE) {
+      nx::loge(nx::log::rhi, "'{}' cannot attach mip {}, layer {} of '{}'",
+               desc.name, attachment.mip_level, attachment.base_layer,
+               texture->name);
+      continue;
+    }
+    if (width == 0 || height == 0) {
+      width = nx::max(texture->width >> color.mip, 1u);
+      height = nx::max(texture->height >> color.mip, 1u);
+    }
     color.load = to_vk_load_op(attachment.load);
     color.store = to_vk_store_op(attachment.store);
     std::memcpy(color.clear.color.float32, attachment.clear.color,
@@ -1206,10 +1333,14 @@ void VulkanCommandContext::begin_render_pass(
 
   PassDepth depth;
   if (desc.has_depth_stencil) {
-    depth.texture = m_device->texture(desc.depth_stencil.texture);
+    depth.mip = desc.depth_stencil.mip_level;
+    depth.view = m_device->attachment_view(
+        desc.depth_stencil.texture, depth.mip, desc.depth_stencil.base_layer);
+    if (depth.view != VK_NULL_HANDLE)
+      depth.texture = m_device->texture(desc.depth_stencil.texture);
     if (depth.texture != nullptr && (width == 0 || height == 0)) {
-      width = depth.texture->width;
-      height = depth.texture->height;
+      width = nx::max(depth.texture->width >> depth.mip, 1u);
+      height = nx::max(depth.texture->height >> depth.mip, 1u);
     }
     // As the graph's barrier left it: a read-only attachment stays in the
     // read-only layout, and storing would be a write.

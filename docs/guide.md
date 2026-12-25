@@ -121,7 +121,8 @@ states are under Acceleration structures.
 
 Every texture, storage view and sampler gets a slot in one bindless table,
 asked for with `texture_index`, `rw_texture_index` (one per mip) and
-`sampler_index`; `BINDLESS_INVALID_INDEX` is none. The ABI (`bindless.h`,
+`sampler_index`; `BINDLESS_INVALID_INDEX` is none, also what a part the texture
+lacks gets (`part_counts` says what it has). The ABI (`bindless.h`,
 `shaders/core_layout.h`):
 
 | | |
@@ -134,7 +135,13 @@ asked for with `texture_index`, `rw_texture_index` (one per mip) and
 A texture's sampled slot is its handle index, so the texture capacity bounds
 the textures alive at once. A slot holds a view of the texture's own type, so
 a cube's sampled slot is a cube; its storage slots are 2D arrays of its
-faces, as Vulkan has no cube storage view. Sampler slot 0
+faces, as Vulkan has no cube storage view. Passing a `texture_part` asks for
+a slot that shows one mip, one layer, or one mip of one layer, as a 2D texture
+when it names a layer; what it shows is mip 0 in the shader, so
+one mip can be sampled while the next is written. Such a slot is made when
+first asked for and goes with the texture's image, so ask each time it is used
+rather than keep it. Part slots share the texture capacity. A render pass draws
+into a part by `render_attachment::mip_level` and `base_layer`. Sampler slot 0
 (`DEFAULT_SAMPLER`) is the device's own bilinear, clamp-to-edge sampler,
 made before any other, so a handle made with sampler 0 samples through a real
 one rather than an unwritten descriptor. Metal has no cube, array, 3D or

@@ -43,6 +43,14 @@ extern const nx::log::Category log_rhi;
 
 [[nodiscard]] NSString *to_ns_string(nx::string_view text) noexcept;
 
+/// A bindless view of part of a texture.
+struct MetalPartView {
+  bool storage = false;
+  gfx::texture_part part;
+  id<MTLTexture> view = nil;
+  u32 slot = BINDLESS_INVALID_INDEX;
+};
+
 struct MetalTexture {
   id<MTLTexture> texture = nil;
   /// One view per mip for the storage-image table; empty unless Storage. nx::vector, not
@@ -50,6 +58,8 @@ struct MetalTexture {
   /// for every container of `id` here.
   nx::vector<id<MTLTexture>> uavs;
   nx::small_vector<u32, 12> uav_slots;
+  /// Made as they are asked for; under MetalDeviceState's parts_lock.
+  nx::vector<MetalPartView> parts;
   gfx::format format = gfx::format::Unknown;
   gfx::texture_dimension dimension = gfx::texture_dimension::Tex2D;
   u32 width = 0;
@@ -128,6 +138,11 @@ struct BindlessHeap {
   nx::mutex lock;
   nx::small_vector<u32, 64> free_rw_slots;
   u32 rw_high_water = 0;
+  /// Views of part of a texture take slots from the end of the array, and
+  /// handles from its start.
+  nx::small_vector<u32, 64> free_part_slots;
+  u32 part_high_water = 0;
+  u32 texture_high_water = 0;
 
   // Residency: naming a resource in an argument buffer does not make it
   // reachable, so every encoder must be told. Per-resource is O(live) per pass,
@@ -305,6 +320,9 @@ struct MetalDeviceState {
   nx::mutex retire_lock;
   nx::vector<PendingDelete> pending_deletes;
   u64 retire_hold = 0;
+
+  /// MetalTexture::parts, which recording threads add to.
+  nx::mutex parts_lock;
   u64 retire_released = 0;
   struct PendingReplace {
     gfx::texture_handle target;
@@ -333,6 +351,11 @@ void write_sampler_descriptor(MetalDeviceState &state, u32 slot,
                               id<MTLSamplerState> sampler) noexcept;
 [[nodiscard]] u32 alloc_rw_slot(MetalDeviceState &state) noexcept;
 void free_rw_slot(MetalDeviceState &state, u32 slot) noexcept;
+/// False when a handle's index has no sampled slot of its own.
+[[nodiscard]] bool claim_texture_slot(MetalDeviceState &state,
+                                      u32 slot) noexcept;
+[[nodiscard]] u32 alloc_part_slot(MetalDeviceState &state) noexcept;
+void free_part_slot(MetalDeviceState &state, u32 slot) noexcept;
 void track_resident(MetalDeviceState &state, id<MTLResource> resource,
                     bool writable) noexcept;
 void forget_resident(MetalDeviceState &state, id<MTLResource> resource) noexcept;

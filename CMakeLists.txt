@@ -98,7 +98,8 @@ if (NOT CMAKE_CROSSCOMPILING)
     set_target_properties(nx_gfx_spirv PROPERTIES FOLDER "nx-gfx")
 endif ()
 
-set(NX_GFX_HEADERS src/barrier_range.h src/device.h src/pipeline_cache.h)
+set(NX_GFX_HEADERS src/barrier_range.h src/device.h src/pipeline_cache.h
+        src/texture_part.h)
 set(NX_GFX_SOURCES
         src/gfx.cpp
         src/gpu_crash.cpp

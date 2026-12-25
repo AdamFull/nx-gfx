@@ -2,6 +2,7 @@
 #include "src/metal/mtl_internal.h"
 #include "src/metal/mtl_gpu_crash.h"
 #include "src/barrier_range.h"
+#include "src/texture_part.h"
 
 #include "core/foundation/diagnostics/diagnostic.h"
 #include "core/foundation/fibers/scheduler.h"
@@ -127,6 +128,9 @@ void collect_garbage(MetalDeviceState &state, const u64 completed_frame) {
         write_texture_descriptor(state, texture->bindless_slot, nil);
       for (const u32 slot : texture->uav_slots)
         free_rw_slot(state, slot);
+      for (const MetalPartView &part : texture->parts)
+        part.storage ? free_rw_slot(state, part.slot)
+                     : free_part_slot(state, part.slot);
       if (!texture->in_bindless_heap)
         forget_resident(state, texture->texture);
       state.textures.erase(pending.texture);
@@ -821,7 +825,7 @@ gfx::texture_handle MetalDevice::create_texture(const gfx::texture_desc &desc) {
   if (!handle.valid())
     return {};
   if (desc.usage.has(gfx::texture_usage::Sampled) &&
-      bindless_index(handle) >= m_state->bindless.max_textures) {
+      !claim_texture_slot(*m_state, bindless_index(handle))) {
     nx::loge(log_rhi, "'{}': all {} texture slots taken", desc.name,
              m_state->bindless.max_textures);
     retire(*m_state, {.texture = handle});
@@ -960,7 +964,7 @@ gfx::texture_handle MetalDevice::create_texture_in_heap(const gfx::texture_desc 
   if (!handle.valid())
     return {};
   if (desc.usage.has(gfx::texture_usage::Sampled) &&
-      bindless_index(handle) >= m_state->bindless.max_textures) {
+      !claim_texture_slot(*m_state, bindless_index(handle))) {
     nx::loge(log_rhi, "'{}': all {} texture slots taken", desc.name,
              m_state->bindless.max_textures);
     retire(*m_state, {.texture = handle});
@@ -1181,6 +1185,16 @@ void MetalDevice::destroy_sampler(const gfx::sampler_handle handle) noexcept {
   retire(*m_state, {.sampler = handle});
 }
 
+gfx::texture_part_counts
+MetalDevice::part_counts(const gfx::texture_handle handle) const noexcept {
+  if (m_state == nullptr)
+    return {};
+  const MetalTexture *texture = m_state->textures.try_get(handle);
+  return texture != nullptr
+             ? gfx::texture_part_counts{texture->mip_levels, texture->layers}
+             : gfx::texture_part_counts{};
+}
+
 void MetalDevice::set_texture_state(const gfx::texture_handle handle,
                                     const gfx::resource_state state) noexcept {
   if (m_state == nullptr)
@@ -1212,6 +1226,79 @@ u32 MetalDevice::rw_texture_index(const gfx::texture_handle handle,
   if (texture == nullptr || mip >= texture->uav_slots.size())
     return BINDLESS_INVALID_INDEX;
   return texture->uav_slots[mip];
+}
+
+namespace {
+
+/// The slot of @p part, made if it is new. parts_lock is held.
+u32 part_slot(MetalDeviceState &state, MetalTexture &texture, const bool storage,
+              const gfx::texture_part part) noexcept {
+  for (const MetalPartView &made : texture.parts)
+    if (made.storage == storage && made.part == part)
+      return made.slot;
+
+  const bool every_mip = part.mip == gfx::texture_part::ALL;
+  const bool every_layer = part.layer == gfx::texture_part::ALL;
+  @autoreleasepool {
+    MetalPartView made{.storage = storage, .part = part};
+    made.view = [texture.texture
+        newTextureViewWithPixelFormat:texture.texture.pixelFormat
+                          textureType:every_layer ? texture.texture.textureType
+                                                  : MTLTextureType2D
+                               levels:every_mip
+                                          ? NSMakeRange(0, texture.mip_levels)
+                                          : NSMakeRange(part.mip, 1)
+                               slices:every_layer
+                                          ? NSMakeRange(0, texture.layers)
+                                          : NSMakeRange(part.layer, 1)];
+    if (made.view == nil)
+      return BINDLESS_INVALID_INDEX;
+    made.slot = storage ? alloc_rw_slot(state) : alloc_part_slot(state);
+    if (made.slot == BINDLESS_INVALID_INDEX)
+      return BINDLESS_INVALID_INDEX;
+    if (storage)
+      write_rw_texture_descriptor(state, made.slot, made.view);
+    else
+      write_texture_descriptor(state, made.slot, made.view);
+    texture.parts.push_back(made);
+    return made.slot;
+  }
+}
+
+}
+
+u32 MetalDevice::texture_index(const gfx::texture_handle handle,
+                               const gfx::texture_part part) noexcept {
+  if (m_state == nullptr)
+    return BINDLESS_INVALID_INDEX;
+  MetalTexture *texture = m_state->textures.try_get(handle);
+  if (texture == nullptr || texture->bindless_slot == BINDLESS_INVALID_INDEX ||
+      !gfx::detail::has_part(part, texture->dimension, texture->mip_levels,
+                             texture->layers))
+    return BINDLESS_INVALID_INDEX;
+  const gfx::texture_part view = gfx::detail::sampled_part(
+      part, texture->dimension, texture->mip_levels, texture->layers);
+  if (view == gfx::texture_part{})
+    return texture->bindless_slot;
+  const nx::scoped_lock<nx::mutex> held(m_state->parts_lock);
+  return part_slot(*m_state, *texture, false, view);
+}
+
+u32 MetalDevice::rw_texture_index(const gfx::texture_handle handle,
+                                  const gfx::texture_part part) noexcept {
+  if (m_state == nullptr)
+    return BINDLESS_INVALID_INDEX;
+  MetalTexture *texture = m_state->textures.try_get(handle);
+  if (texture == nullptr || texture->uav_slots.empty() ||
+      !gfx::detail::has_part(part, texture->dimension, texture->mip_levels,
+                             texture->layers))
+    return BINDLESS_INVALID_INDEX;
+  const gfx::texture_part view = gfx::detail::storage_part(
+      part, texture->dimension, texture->layers);
+  if (view.layer == gfx::texture_part::ALL)
+    return texture->uav_slots[view.mip];
+  const nx::scoped_lock<nx::mutex> held(m_state->parts_lock);
+  return part_slot(*m_state, *texture, true, view);
 }
 
 u32 MetalDevice::sampler_index(const gfx::sampler_handle handle) const noexcept {

@@ -374,11 +374,17 @@ public:
 
   [[nodiscard]] gfx::resource_state
   texture_state(gfx::texture_handle handle) const noexcept;
+  [[nodiscard]] gfx::texture_part_counts
+  part_counts(gfx::texture_handle texture) const noexcept;
   void set_texture_state(gfx::texture_handle handle, gfx::resource_state state) noexcept;
 
   [[nodiscard]] u32 texture_index(gfx::texture_handle handle) const noexcept;
   [[nodiscard]] u32 rw_texture_index(gfx::texture_handle handle,
                                      u32 mip = 0) const noexcept;
+  [[nodiscard]] u32 texture_index(gfx::texture_handle handle,
+                                  gfx::texture_part part) noexcept;
+  [[nodiscard]] u32 rw_texture_index(gfx::texture_handle handle,
+                                     gfx::texture_part part) noexcept;
   [[nodiscard]] u32 sampler_index(gfx::sampler_handle handle) const noexcept;
   [[nodiscard]] u64 buffer_address(gfx::buffer_handle handle) const noexcept;
 

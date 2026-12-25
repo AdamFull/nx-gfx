@@ -50,6 +50,16 @@ struct PendingTextureView {
   u32 base_mip = 0;
 };
 
+enum class ViewKind : u8 { Sampled, Storage, Attachment };
+
+/// A view of part of a texture. An attachment's has no slot.
+struct VulkanPartView {
+  ViewKind kind = ViewKind::Sampled;
+  gfx::texture_part part;
+  VkImageView view = VK_NULL_HANDLE;
+  u32 slot = BINDLESS_INVALID_INDEX;
+};
+
 /// A sampled view spans the resident suffix of the mip chain; attachment and
 /// storage views address exactly one mip.
 struct VulkanTexture {
@@ -58,6 +68,8 @@ struct VulkanTexture {
   VkImageView rtv = VK_NULL_HANDLE;
   nx::small_vector<VkImageView, 12> uavs;
   nx::small_vector<u32, 12> uav_indices;
+  /// Made as they are asked for; under VulkanDevice's m_parts_lock.
+  nx::vector<VulkanPartView> parts;
   VmaAllocation allocation = VK_NULL_HANDLE;
   /// For the ledger, when no allocation of its own carries the name.
   nx::string name;
@@ -184,6 +196,11 @@ struct BindlessHeap {
   u32 max_rw_textures = 0;
   nx::small_vector<u32, 64> free_rw_slots;
   u32 rw_high_water = 0;
+  /// Views of part of a texture take slots from the end of the array, and
+  /// handles from its start.
+  nx::small_vector<u32, 64> free_part_slots;
+  u32 part_high_water = 0;
+  u32 texture_high_water = 0;
 };
 
 struct DeviceRoutes {
@@ -693,6 +710,14 @@ public:
   [[nodiscard]] u32 texture_index(gfx::texture_handle handle) const noexcept;
   [[nodiscard]] u32 rw_texture_index(gfx::texture_handle handle,
                                      u32 mip = 0) const noexcept;
+  [[nodiscard]] u32 texture_index(gfx::texture_handle handle,
+                                  gfx::texture_part part) noexcept;
+  [[nodiscard]] u32 rw_texture_index(gfx::texture_handle handle,
+                                     gfx::texture_part part) noexcept;
+  /// What a render pass attaches for one mip and layer; null if the texture
+  /// has no such attachment.
+  [[nodiscard]] VkImageView attachment_view(gfx::texture_handle handle, u32 mip,
+                                            u32 layer) noexcept;
   [[nodiscard]] u32 sampler_index(gfx::sampler_handle handle) const noexcept;
   [[nodiscard]] VkDeviceAddress
   buffer_address(gfx::buffer_handle handle) const noexcept;
@@ -769,6 +794,8 @@ public:
 
   [[nodiscard]] gfx::resource_state
   texture_state(gfx::texture_handle handle) const noexcept;
+  [[nodiscard]] gfx::texture_part_counts
+  part_counts(gfx::texture_handle texture) const noexcept;
   void set_texture_state(gfx::texture_handle handle,
                          gfx::resource_state state) noexcept;
   [[nodiscard]] bool debug_utils_enabled() const noexcept {
@@ -915,6 +942,17 @@ private:
   /// past the bindless array would be read out of bounds.
   [[nodiscard]] bool claim_texture_slot(gfx::texture_handle handle,
                                         VulkanTexture &texture) noexcept;
+  /// Any slot of the sampled or the storage array.
+  void write_image_descriptor(ViewKind kind, u32 index,
+                              const VkImageViewCreateInfo &info,
+                              VkImageView view) noexcept;
+  /// The view and slot of @p part, made if it is new; null when the texture
+  /// cannot be used so or has no such part. m_parts_lock is held.
+  [[nodiscard]] const VulkanPartView *
+  part_view(VulkanTexture &texture, ViewKind kind,
+            gfx::texture_part part) noexcept;
+  [[nodiscard]] u32 alloc_part_slot() noexcept;
+  void free_part_slot(u32 slot) noexcept;
   void write_texture_descriptor(u32 index,
                                 const VulkanTexture &texture) noexcept;
   void write_rw_texture_descriptor(u32 index, const VulkanTexture &texture,
@@ -1094,6 +1132,8 @@ private:
   // Taken after m_garbage_lock, never before: writes to the one bindless set
   // must be host-synchronized, and both sides make them.
   nx::mutex m_bindless_lock;
+  // VulkanTexture::parts, which recording threads add to.
+  nx::mutex m_parts_lock;
 };
 
 } // namespace nx::gfx::detail

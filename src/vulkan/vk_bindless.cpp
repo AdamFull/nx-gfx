@@ -374,8 +374,16 @@ void VulkanDevice::destroy_bindless() noexcept {
 
 bool VulkanDevice::claim_texture_slot(const gfx::texture_handle handle,
                                       VulkanTexture &texture) noexcept {
-  if (texture.srv == VK_NULL_HANDLE || handle.index() < m_bindless.max_textures)
+  if (texture.srv == VK_NULL_HANDLE)
     return true;
+  {
+    const nx::scoped_lock<nx::mutex> held(m_bindless_lock);
+    if (handle.index() < m_bindless.max_textures - m_bindless.part_high_water) {
+      m_bindless.texture_high_water = nx::max(
+          m_bindless.texture_high_water, nx::cast<u32>(handle.index()) + 1u);
+      return true;
+    }
+  }
   nx::loge(nx::log::rhi, "'{}': all {} texture slots taken", texture.name,
            m_bindless.max_textures);
   // A failed create leaves an imported image with its caller.
@@ -385,40 +393,54 @@ bool VulkanDevice::claim_texture_slot(const gfx::texture_handle handle,
   return false;
 }
 
-void VulkanDevice::write_texture_descriptor(
-    const u32 index, const VulkanTexture &texture) noexcept {
-  if (index >= m_bindless.max_textures) {
-    nx::loge(nx::log::rhi, "texture slot {} exceeds bindless capacity {}", index,
-             m_bindless.max_textures);
-    return;
-  }
+void VulkanDevice::write_image_descriptor(const ViewKind kind, const u32 index,
+                                          const VkImageViewCreateInfo &info,
+                                          const VkImageView view) noexcept {
+  const bool storage = kind == ViewKind::Storage;
+  const VkDescriptorType type = storage ? VK_DESCRIPTOR_TYPE_STORAGE_IMAGE
+                                        : VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE;
+  const VkImageLayout layout = storage
+                                   ? VK_IMAGE_LAYOUT_GENERAL
+                                   : VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;
   if (m_routes.descriptor_heap) {
-    const VkImageViewCreateInfo view =
-        sampled_view_info(texture, texture.sampled_base_mip);
     VkImageDescriptorInfoEXT image{VK_STRUCTURE_TYPE_IMAGE_DESCRIPTOR_INFO_EXT};
-    image.pView = &view;
-    image.layout = VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;
+    image.pView = &info;
+    image.layout = layout;
     VkResourceDescriptorInfoEXT resource{
         VK_STRUCTURE_TYPE_RESOURCE_DESCRIPTOR_INFO_EXT};
-    resource.type = VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE;
+    resource.type = type;
     resource.data.pImage = &image;
-    write_heap_descriptor(resource, index * m_bindless.image_stride);
+    write_heap_descriptor(resource, (storage ? m_bindless.rw_offset : 0) +
+                                        index * m_bindless.image_stride);
     return;
   }
 
   VkDescriptorImageInfo image{};
-  image.imageView = texture.srv;
-  image.imageLayout = VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;
+  image.imageView = view;
+  image.imageLayout = layout;
 
   VkWriteDescriptorSet write{VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET};
   write.dstSet = m_bindless.set;
-  write.dstBinding = BINDLESS_BINDING_TEXTURES;
+  write.dstBinding =
+      storage ? BINDLESS_BINDING_RW_TEXTURES : BINDLESS_BINDING_TEXTURES;
   write.dstArrayElement = index;
   write.descriptorCount = 1;
-  write.descriptorType = VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE;
+  write.descriptorType = type;
   write.pImageInfo = &image;
   const nx::scoped_lock<nx::mutex> held(m_bindless_lock);
   m_vk.vkUpdateDescriptorSets(m_device, 1, &write, 0, nullptr);
+}
+
+void VulkanDevice::write_texture_descriptor(
+    const u32 index, const VulkanTexture &texture) noexcept {
+  if (index >= m_bindless.max_textures) {
+    nx::loge(nx::log::rhi, "texture slot {} exceeds bindless capacity {}",
+             index, m_bindless.max_textures);
+    return;
+  }
+  write_image_descriptor(ViewKind::Sampled, index,
+                         sampled_view_info(texture, texture.sampled_base_mip),
+                         texture.srv);
 }
 
 void VulkanDevice::write_rw_texture_descriptor(const u32 index,
@@ -426,33 +448,8 @@ void VulkanDevice::write_rw_texture_descriptor(const u32 index,
                                                const u32 mip) noexcept {
   if (index >= m_bindless.max_rw_textures || mip >= texture.uavs.size())
     return;
-  if (m_routes.descriptor_heap) {
-    const VkImageViewCreateInfo view = storage_view_info(texture, mip);
-    VkImageDescriptorInfoEXT image{VK_STRUCTURE_TYPE_IMAGE_DESCRIPTOR_INFO_EXT};
-    image.pView = &view;
-    image.layout = VK_IMAGE_LAYOUT_GENERAL;
-    VkResourceDescriptorInfoEXT resource{
-        VK_STRUCTURE_TYPE_RESOURCE_DESCRIPTOR_INFO_EXT};
-    resource.type = VK_DESCRIPTOR_TYPE_STORAGE_IMAGE;
-    resource.data.pImage = &image;
-    write_heap_descriptor(resource, m_bindless.rw_offset +
-                                        index * m_bindless.image_stride);
-    return;
-  }
-
-  VkDescriptorImageInfo image{};
-  image.imageView = texture.uavs[mip];
-  image.imageLayout = VK_IMAGE_LAYOUT_GENERAL;
-
-  VkWriteDescriptorSet write{VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET};
-  write.dstSet = m_bindless.set;
-  write.dstBinding = BINDLESS_BINDING_RW_TEXTURES;
-  write.dstArrayElement = index;
-  write.descriptorCount = 1;
-  write.descriptorType = VK_DESCRIPTOR_TYPE_STORAGE_IMAGE;
-  write.pImageInfo = &image;
-  const nx::scoped_lock<nx::mutex> held(m_bindless_lock);
-  m_vk.vkUpdateDescriptorSets(m_device, 1, &write, 0, nullptr);
+  write_image_descriptor(ViewKind::Storage, index,
+                         storage_view_info(texture, mip), texture.uavs[mip]);
 }
 
 void VulkanDevice::write_heap_descriptor(
@@ -473,8 +470,8 @@ void VulkanDevice::write_sampler_descriptor(
     const u32 index, const VkSampler sampler,
     const VkSamplerCreateInfo &info) noexcept {
   if (index >= m_bindless.max_samplers) {
-    nx::loge(nx::log::rhi, "sampler slot {} exceeds bindless capacity {}", index,
-             m_bindless.max_samplers);
+    nx::loge(nx::log::rhi, "sampler slot {} exceeds bindless capacity {}",
+             index, m_bindless.max_samplers);
     return;
   }
   if (m_routes.descriptor_heap) {
@@ -524,6 +521,28 @@ void VulkanDevice::free_rw_slot(const u32 slot) noexcept {
   const nx::scoped_lock<nx::mutex> held(m_bindless_lock);
   if (slot != BINDLESS_INVALID_INDEX)
     m_bindless.free_rw_slots.push_back(slot);
+}
+
+u32 VulkanDevice::alloc_part_slot() noexcept {
+  const nx::scoped_lock<nx::mutex> held(m_bindless_lock);
+  if (!m_bindless.free_part_slots.empty()) {
+    const u32 slot = m_bindless.free_part_slots.back();
+    m_bindless.free_part_slots.pop_back();
+    return slot;
+  }
+  if (m_bindless.texture_high_water + m_bindless.part_high_water >=
+      m_bindless.max_textures) {
+    nx::loge(nx::log::rhi, "all {} texture slots taken",
+             m_bindless.max_textures);
+    return BINDLESS_INVALID_INDEX;
+  }
+  return m_bindless.max_textures - ++m_bindless.part_high_water;
+}
+
+void VulkanDevice::free_part_slot(const u32 slot) noexcept {
+  const nx::scoped_lock<nx::mutex> held(m_bindless_lock);
+  if (slot != BINDLESS_INVALID_INDEX)
+    m_bindless.free_part_slots.push_back(slot);
 }
 
 } // namespace nx::gfx::detail

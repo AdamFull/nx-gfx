@@ -1961,6 +1961,13 @@ void VulkanDevice::destroy_texture_now(VulkanTexture &texture) noexcept {
     free_rw_slot(slot);
   for (const VkImageView uav : texture.uavs)
     m_vk.vkDestroyImageView(m_device, uav, nullptr);
+  for (const VulkanPartView &part : texture.parts) {
+    if (part.kind == ViewKind::Sampled)
+      free_part_slot(part.slot);
+    else if (part.kind == ViewKind::Storage)
+      free_rw_slot(part.slot);
+    m_vk.vkDestroyImageView(m_device, part.view, nullptr);
+  }
   if (texture.srv != VK_NULL_HANDLE)
     m_vk.vkDestroyImageView(m_device, texture.srv, nullptr);
   if (texture.rtv != VK_NULL_HANDLE)

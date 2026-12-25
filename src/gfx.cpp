@@ -101,6 +101,11 @@ resource_state texture_state(const device &dev,
   return be(dev).texture_state(texture);
 }
 
+texture_part_counts part_counts(const device &dev,
+                                const texture_handle texture) noexcept {
+  return be(dev).part_counts(texture);
+}
+
 void set_texture_state(device &dev, const texture_handle texture,
                        const resource_state state) noexcept {
   be(dev).set_texture_state(texture, state);
@@ -245,6 +250,16 @@ u32 texture_index(const device &dev, const texture_handle texture) noexcept {
 u32 rw_texture_index(const device &dev, const texture_handle texture,
                      const u32 mip) noexcept {
   return be(dev).rw_texture_index(texture, mip);
+}
+
+u32 texture_index(device &dev, const texture_handle texture,
+                  const texture_part part) noexcept {
+  return be(dev).texture_index(texture, part);
+}
+
+u32 rw_texture_index(device &dev, const texture_handle texture,
+                     const texture_part part) noexcept {
+  return be(dev).rw_texture_index(texture, part);
 }
 
 u32 sampler_index(const device &dev, const sampler_handle sampler) noexcept {

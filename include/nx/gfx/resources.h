@@ -113,11 +113,38 @@ void destroy_query_pool(device &dev, query_pool_handle pool) noexcept;
 [[nodiscard]] bool read_timestamps(const device &dev, query_pool_handle pool,
                                    std::span<u64> out);
 
+/// One mip of one layer (a cube's face), or all of either. A 3D texture's
+/// slices are not layers.
+struct texture_part {
+  static constexpr u32 ALL = ~0u;
+  u32 mip = ALL;
+  u32 layer = ALL;
+
+  [[nodiscard]] bool operator==(const texture_part &) const = default;
+};
+
+/// How many mips and layers a texture has parts for; none for a stale handle,
+/// one layer for a 3D texture.
+struct texture_part_counts {
+  u32 mips = 0;
+  u32 layers = 0;
+};
+[[nodiscard]] texture_part_counts part_counts(const device &dev,
+                                              texture_handle texture) noexcept;
+
 // What shaders see: a texture's sampled slot is its handle index.
 [[nodiscard]] u32 texture_index(const device &dev,
                                 texture_handle texture) noexcept;
 [[nodiscard]] u32 rw_texture_index(const device &dev, texture_handle texture,
                                    u32 mip = 0) noexcept;
+/// A slot that shows only @p part, where it is mip 0; made when first asked
+/// for and gone with the texture's image, so ask again rather than keep it.
+/// One layer is a 2D texture. A storage slot is always one mip, the first
+/// unless @p part names another.
+[[nodiscard]] u32 texture_index(device &dev, texture_handle texture,
+                                texture_part part) noexcept;
+[[nodiscard]] u32 rw_texture_index(device &dev, texture_handle texture,
+                                   texture_part part) noexcept;
 [[nodiscard]] u32 sampler_index(const device &dev,
                                 sampler_handle sampler) noexcept;
 [[nodiscard]] u64 buffer_address(const device &dev,
