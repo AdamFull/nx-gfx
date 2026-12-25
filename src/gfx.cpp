@@ -630,7 +630,7 @@ bool upload_ready(device &dev, const u64 bytes) noexcept {
   return be(dev).uploader().ready(bytes);
 }
 
-// Native access. Metal has none of it yet (nx-gfx.md, section 7).
+// Native access. Metal has none of it.
 
 #if defined(NX_RHI_VULKAN)
 

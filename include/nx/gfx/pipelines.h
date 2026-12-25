@@ -38,7 +38,7 @@ struct blend_state {
 struct graphics_pipeline_desc {
   nx::string_view name = "pipeline";
   /// Exactly one of vertex and mesh has a shader; a description without
-  /// shaders yet (GpuPipelineRuntime's) names a mesh pipeline by an empty
+  /// shaders yet (a caller fills them later) names a mesh pipeline by an empty
   /// vertex entry. A mesh pipeline has no vertex input or topology of its
   /// own, needs device_caps::mesh_shaders and draws only through
   /// draw_mesh_tasks_indirect.

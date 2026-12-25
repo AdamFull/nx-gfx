@@ -20,11 +20,11 @@ enum class route : u8 {
   DynamicRendering = 1 << 0,
   /// Bindless slots in descriptor heaps (VK_EXT_descriptor_heap); the
   /// fallback is one update-after-bind descriptor set. Taken only when asked
-  /// for (device_desc::enable_routes): no driver passes the suite with it yet.
+  /// for (device_desc::enable_routes): no driver passes the suite with it.
   DescriptorHeap = 1 << 1,
   /// Ray queries and the acceleration structures they trace; the fallback
-  /// is the caller's own (device_caps::ray_queries is false), the software
-  /// route of docs/plans/ray-tracing.md.
+  /// is the caller's own (device_caps::ray_queries is false), such as the
+  /// software BVH (nx/gfx/bvh.h).
   RayQueries = 1 << 2,
 };
 NX_ENUM_FLAGS_DEFINE(route, route_flags)
@@ -108,7 +108,7 @@ struct device_caps {
   u32 msaa_sample_counts = 1;
 
   /// What 3D may use where the device has it, each enabled at device
-  /// creation when present. Metal reports none of them until its 3D track.
+  /// creation when present. Metal reports none of them.
   bool mesh_shaders = false;
   bool buffer_int64_atomics = false;
   bool image_int64_atomics = false;

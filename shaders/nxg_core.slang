@@ -97,7 +97,7 @@ public uint64_t nx_readable(uint64_t address, uint64_t offset) {
 
 // Cube, array and 3D textures share the 2D tables: a slot holds a view of its
 // texture's own type, and a shader names that type when it reads the slot.
-// Metal reports them absent until its 3D track, so they are Vulkan's alone.
+// Metal reports them absent, so they are Vulkan's alone.
 
 public TextureCube<float4> get_texture_cube(uint index) {
     return g_textures[NonUniformResourceIndex(index)]

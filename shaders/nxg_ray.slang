@@ -5,7 +5,7 @@
 // (nx/gfx/bvh.h), walked by this module where a device has no ray queries. A
 // consumer writes its trace once over a scene type its own source picks.
 //
-// Metal reports no ray queries until its 3D track, and Slang makes no
+// Metal reports no ray queries, and Slang makes no
 // acceleration structure from an address there; on Metal a hardware trace
 // misses, so a module that imports this still compiles.
 module nxg_ray;

@@ -86,8 +86,7 @@ private:
   void (*m_destroy)(void *) noexcept = nullptr;
   bool (*m_compile)(void *) = nullptr;
   // Identifies the payload type by value (nx::type_index), not by the
-  // address of a per-TU static - see msvc-internal-linkage-trap in project
-  // memory for why an address-identity scheme is not safe on this toolchain.
+  // address of a per-TU static, which is not safe on this toolchain.
   u32 m_type = 0;
   /// Counts the compilation from submission; rejected if it never runs.
   nx::workload_tracker *m_workload = nullptr;

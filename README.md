@@ -35,8 +35,8 @@ Allocator are submodules under `third_party/`; a consumer that already defines
 `nx::vulkan_headers`, `nx::volk` and `nx::vma` keeps its own.
 
 `nx::gfx_formats` is the backend-free part: the format enum and its helpers,
-texel layouts, `texture_data` and shader reflection. Asset tools link it
-without linking a GPU backend.
+texel layouts, `texture_data`, shader reflection, the software BVH builder and
+SPIR-V normalization. Asset tools link it without linking a GPU backend.
 
 ```cpp
 #include "nx/gfx/gfx.h"

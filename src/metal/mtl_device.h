@@ -293,8 +293,8 @@ public:
   [[nodiscard]] gfx::buffer_handle create_buffer(const gfx::buffer_desc &desc);
   void destroy_buffer(gfx::buffer_handle handle) noexcept;
 
-  // Acceleration structures wait for the Metal 3D track (N1): the caps say
-  // absent, and these answer accordingly.
+  // Metal has no acceleration structures here: the caps say absent, and these
+  // answer accordingly.
   [[nodiscard]] gfx::acceleration_structure_sizes
   acceleration_structure_sizes(const gfx::bottom_level_desc &) const noexcept {
     return {};

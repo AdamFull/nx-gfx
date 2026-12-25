@@ -253,12 +253,11 @@ not part of a pipeline's identity.
 binary archive (Metal) lives between runs; `save_pipeline_cache` writes it,
 from any thread, as destroying the device does, through a temporary beside it
 and one rename. Vulkan reads the file on a thread of its own while it makes the
-instance and the device, and does not write a cache of the size last loaded or
-saved again: a cache only grows. Compiles wait from a save's size query
-through its copy, and only then: one that added between them would make
-NVIDIA's driver write past the size asked for, where the spec cuts the copy
-(`VK_INCOMPLETE`), and Intel Arc's driver faults reading a cache while a
-compile adds to it. The file is written after compiles go on.
+instance and the device. A cache only grows, so one whose size has not changed
+since it was loaded or saved is not written again. Compiles wait while a save
+queries the size and copies the data, because NVIDIA's and Intel Arc's drivers
+misbehave if the cache grows meanwhile. They resume before the file is
+written.
 
 A cache never keeps a device from being made: an unreadable file, a Vulkan
 header that does not fit the device (size, version, vendor, device, cache
@@ -272,11 +271,9 @@ driver, which no backend can tell apart without a checksum of its own.
 precaution rather than a measured threshold. A file over the limit is not
 loaded; a save that would write more removes the file, with a warning, and
 the device saves no more. The next run keeps only what it compiles again,
-which evicts pipelines no shader names. Keeping part of a cache would keep
-stale pipelines for good: a cut Vulkan copy holds the entries the driver puts
-first, and a Metal archive cannot be cut. Loading costs about twice the file,
-which a phone affords at the default. Before it loads, a device removes
-temporaries a crashed save left, ten minutes old or more.
+which drops pipelines no shader names. Loading takes about twice the file's
+size in memory. Before it loads, a device removes temporaries a crashed save
+left, ten minutes old or more.
 
 ## Frames and swapchains
 
@@ -307,7 +304,9 @@ or `INHERIT` (which Intel's Win32 driver offers and then ignores). When a
 Win32 surface offers no premultiplied mode, frames reach the screen through
 DirectComposition: D3D11 on the same adapter allocates the images, Vulkan
 imports them as the backbuffers, and two shared fences hand each frame over.
-Callers see an ordinary swapchain. Metal sets the layer's `opaque` flag.
+Callers see an ordinary swapchain. That needs the Win32 external memory and
+semaphore extensions and an 8-bit UNORM swapchain format; without them the
+swapchain is opaque. Metal sets the layer's `opaque` flag.
 
 ## GPU timing and memory
 
@@ -481,17 +480,14 @@ built.
 
 Shaders trace a software top level through `nxg_ray` as they trace a hardware
 one: `nx_trace` over an `NxSoftwareScene` (the top block's address), with the
-same `IRayShade`, flags, masks and facing, so one consumer source serves
-both. The consumer picks the scene type (`typealias Scene = ...` under its own
-define, as a macro does not reach into an imported module); the software
-variant needs no ray-query capability and compiles for Metal. A slab's
-near and far bytes are picked once a node by the ray direction's sign; that
-beat both sorting per child and planes in the dominant axis's units
-(Friederichs et al. 2025). The triangle test is watertight in float alone:
-each edge function starts from the edge's lesser corner (`nx_bvh_edge`), so
-two triangles sharing an edge get exact negations even where a compiler fuses
-the products into a multiply-add, which Slang's `precise` does not stop in
-SPIR-V.
+same `IRayShade`, flags, masks and facing, so one consumer source serves both.
+The consumer picks the scene type (`typealias Scene = ...` under its own define,
+as a macro does not reach into an imported module); the software variant needs
+no ray-query capability and compiles for Metal. The triangle test is watertight
+in float alone: each edge function starts from the edge's lesser corner
+(`nx_bvh_edge`), so two triangles sharing an edge get exact negations even where
+a compiler fuses the products into a multiply-add, which Slang's `precise` does
+not stop in SPIR-V.
 
 `nxg_bvh` refits a bottom level whose vertices move and whose triangles do
 not (skinning, morphing) on the GPU: `nx_bvh_refit_triangle` rewrites one
@@ -620,19 +616,20 @@ memory a lost device leaves readable, so the report lists the last groups and
 which were running.
 
 Nsight Aftermath (`NX_GFX_AFTERMATH_SDK`, found under an installed Nsight
-Graphics by default) starts once an NVIDIA GPU is chosen, before the device
-is made, which then enables `VK_NV_device_diagnostics_config` checkpoints,
-one per debug group; on any other GPU its library is never loaded. Every module's SPIR-V is kept and shader debug
-information collected, so on device loss the report adds the decoded `gpu-aftermath.json` (faulting warps resolved
-to a shader, instruction and, with source debug information, file and line),
-the raw `gpu-aftermath.nv-gpudmp` and the `.nvdbg` files Nsight Graphics opens
-it with. The wait for the dump is bounded.
+Graphics by default) starts once an NVIDIA GPU is chosen, before the device is
+made, which then enables `VK_NV_device_diagnostics_config` checkpoints, one per
+debug group; on any other GPU its library is never loaded. Every module's
+SPIR-V is kept and shader debug information collected, so on device loss the
+report adds the decoded `gpu-aftermath.json` (faulting warps resolved to a
+shader, instruction and, with source debug information, file and line), the raw
+`gpu-aftermath.nv-gpudmp` and the `.nvdbg` files Nsight Graphics opens it with.
+The wait for the dump is bounded.
 
 ## Testing
 
 `nx_gfx_tests` (ctest label `gfx`) skips a case that needs a device where
-none can be made, and fails one whose device validation reported an error
-on. ctest runs it again (label `routes`) on the render-pass
+none can be made, and fails one where validation reported an error on its
+device. ctest runs it again (label `routes`) on the render-pass
 route (`render passes: `) and the descriptor-heap route
 (`descriptor heaps: `); the `ray_queries` route is checked with a device of
 its own. Metal is maintained with the Vulkan backend but runs in none of
@@ -642,5 +639,3 @@ these tests off Apple hardware.
 
 - Karras: linear BVH construction (GPU top-level build).
 - Woop, Benthin and Wald: watertight ray/triangle intersection.
-- Friederichs et al. 2025: slab planes in the dominant axis's units
-  (rejected).
