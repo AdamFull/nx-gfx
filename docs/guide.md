@@ -211,6 +211,11 @@ globals, which no compiler can fold; elsewhere it is the constant, which costs
 a guarded load no second check. A shader that reads a raw address offsets it
 with `nx_readable` and tests it against `nx_absent_address()`.
 
+A vertex shader that reads its index from a buffer clamps `SV_VertexID` to the
+draw's own count. Mali shades a few vertices past a draw's last: their
+triangles are never drawn, but the index they read is whatever follows the
+draw's, and loading the vertex it names can lose the device.
+
 Compile with `nx_gfx_compile_slang` (`cmake/NxGfxShaders.cmake`) or its
 flags. A shader needing more than SPIR-V 1.3 (mesh shaders and ray queries
 need 1.4) is loaded only where the device has it.
