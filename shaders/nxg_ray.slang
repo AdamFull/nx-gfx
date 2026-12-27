@@ -11,6 +11,7 @@
 module nxg_ray;
 
 __exported import nxg_ray_layout;
+import nxg_core;
 import nxg_ptr;
 
 /// A hardware top level, by its address (acceleration_structure_address).
@@ -127,7 +128,7 @@ public struct NxSoftwareScene {
         return scene;
     }
     public bool is_valid() {
-        return address != 0;
+        return address != nx_absent_address();
     }
 };
 

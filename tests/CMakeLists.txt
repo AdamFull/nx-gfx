@@ -15,6 +15,7 @@ add_executable(nx_gfx_tests
         test_gpu_crash.cpp
         test_gpu_markers.cpp
         test_gpu_memory.cpp
+        test_guarded_load.cpp
         test_native.cpp
         test_pipeline_compiler.cpp
         test_ray.cpp
@@ -39,10 +40,17 @@ nx_gfx_compile_slang(nx_gfx_test_shaders "${NX_GFX_TEST_SHADERS}" ""
         "${CMAKE_CURRENT_SOURCE_DIR}/shaders/ray_scene_software.slang"
         "${CMAKE_CURRENT_SOURCE_DIR}/shaders/ray_trace.slang"
         "${CMAKE_CURRENT_SOURCE_DIR}/shaders/texture_parts.slang")
-if (TARGET nx_gfx_test_shaders)
-    add_dependencies(nx_gfx_tests nx_gfx_test_shaders)
-    set_target_properties(nx_gfx_test_shaders PROPERTIES FOLDER "nx-gfx")
-endif ()
+# As a platform whose compiler hoists loads builds it.
+set(NX_GFX_SHADER_DEFINES -DNX_HOISTED_LOADS=1)
+nx_gfx_compile_slang(nx_gfx_hoisted_test_shaders "${NX_GFX_TEST_SHADERS}" ""
+        "${CMAKE_CURRENT_SOURCE_DIR}/shaders/guarded_load.slang")
+unset(NX_GFX_SHADER_DEFINES)
+foreach (_target nx_gfx_test_shaders nx_gfx_hoisted_test_shaders)
+    if (TARGET ${_target})
+        add_dependencies(nx_gfx_tests ${_target})
+        set_target_properties(${_target} PROPERTIES FOLDER "nx-gfx")
+    endif ()
+endforeach ()
 # A shader case that finds its shader missing fails (SKIP_UNBUILT), slangc or
 # not, unless the configuration says it goes without.
 if (NOT NX_GFX_TESTS_WITHOUT_SHADERS)

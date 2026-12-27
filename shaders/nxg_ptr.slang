@@ -61,7 +61,7 @@ public struct NxPtr<T>
 {
     public uint64_t value;
 
-    public bool is_valid() { return value != 0; }
+    public bool is_valid() { return value != nx_absent_address(); }
 
     uint64_t element_address(uint index) { return value + uint64_t(index) * stride_of<T>(); }
     uint64_t field_address(uint index, uint field_offset) { return element_address(index) + uint64_t(field_offset); }

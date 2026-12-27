@@ -2,7 +2,8 @@
 # each Slang source to <out_dir>/<name>.spv (.metallib on Apple) and its
 # reflection JSON, with the shader library's modules and headers on the
 # include path, under a custom target. A consumer with its own Slang pipeline
-# uses NX_GFX_SHADER_INCLUDE_DIRS and these flags instead.
+# uses NX_GFX_SHADER_INCLUDE_DIRS, NX_GFX_SHADER_DEFINES and these flags
+# instead.
 
 if (NOT NX_SLANGC)
     find_program(NX_SLANGC NAMES slangc HINTS "$ENV{VULKAN_SDK}/bin")
@@ -58,7 +59,8 @@ function(nx_gfx_compile_slang target out_dir include_dirs)
         add_custom_command(
                 OUTPUT "${_slang_out}" "${_refl}"
                 COMMAND "${CMAKE_COMMAND}" -E make_directory "${out_dir}" "${_raw_dir}"
-                COMMAND "${NX_SLANGC}" "${_src}" ${_target_args} ${_include_args}
+                COMMAND "${NX_SLANGC}" "${_src}" ${_target_args}
+                ${NX_GFX_SHADER_DEFINES} ${_include_args}
                 -o "${_slang_out}" -reflection-json "${_refl}" -depfile "${_dep}"
                 MAIN_DEPENDENCY "${_src}"
                 DEPFILE "${_dep}"

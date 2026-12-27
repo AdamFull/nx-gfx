@@ -25,6 +25,9 @@ public ParameterBlock<BindlessTables> g_bindless;
 public uint64_t nx_null_address() {
     return g_bindless.null_address;
 }
+public uint64_t nx_absent_address() {
+    return 0;
+}
 
 public Texture2D<float4> get_texture(uint index) {
     return g_bindless.textures[index];
@@ -55,6 +58,7 @@ __DynamicResource<__DynamicResourceKind.General> g_rw_textures[];
 
 struct NxGlobals {
     uint64_t null_address;
+    uint64_t absent_address;
 };
 
 [[vk::binding(NX_BINDLESS_BINDING_GLOBALS, NX_BINDLESS_SET)]]
@@ -62,6 +66,15 @@ ConstantBuffer<NxGlobals> g_globals;
 
 public uint64_t nx_null_address() {
     return g_globals.null_address;
+}
+// Under NX_HOISTED_LOADS a zero the compiler cannot know: a check against the
+// constant would let it drop nx_readable's own from the loads behind it.
+public uint64_t nx_absent_address() {
+#if defined(NX_HOISTED_LOADS)
+    return g_globals.absent_address;
+#else
+    return 0;
+#endif
 }
 
 public Texture2D<float4> get_texture(uint index) {

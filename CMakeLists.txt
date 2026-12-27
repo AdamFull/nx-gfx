@@ -165,6 +165,14 @@ set(NX_GFX_SHADER_INCLUDE_DIRS
         "${NX_GFX_ROOT}/include"
         CACHE INTERNAL "The shader library's Slang modules and shared headers")
 
+# Mali compilers hoist a load above the check that guards it.
+set(_nx_gfx_shader_defines "")
+if (ANDROID)
+    list(APPEND _nx_gfx_shader_defines -DNX_HOISTED_LOADS=1)
+endif ()
+set(NX_GFX_SHADER_DEFINES ${_nx_gfx_shader_defines}
+        CACHE INTERNAL "What the platform's shaders and their modules are compiled with")
+
 message(STATUS "nx_gfx backend: ${NX_GFX_BACKEND}")
 
 add_library(nx_gfx STATIC ${NX_GFX_SOURCES} ${NX_GFX_HEADERS})

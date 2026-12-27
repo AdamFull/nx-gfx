@@ -94,8 +94,9 @@ each SPIR-V module through `nx::gfx::normalize_spirv` with the host tool
 build names a host build in `NX_GFX_SPIRV_TOOL`. slangc and the tool are two
 build steps: slangc reruns only when a source its depfile names changes, and
 relinking `nx_gfx_spirv` reruns just the normalization.
-`NX_GFX_SHADER_INCLUDE_DIRS` is the include path for a consumer's own
-pipeline, which calls `normalize_spirv` itself; the guide says why.
+`NX_GFX_SHADER_INCLUDE_DIRS` and `NX_GFX_SHADER_DEFINES` are the include path
+and the platform's defines for a consumer's own pipeline, which calls
+`normalize_spirv` itself; the guide says why.
 
 ## Platforms
 

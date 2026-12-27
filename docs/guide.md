@@ -132,6 +132,7 @@ lacks gets (`part_counts` says what it has). The ABI (`bindless.h`,
 | set, bindings | set 0: samplers 0, textures 1, storage textures 2, globals 3 |
 | capacities | 1024 samplers, 65535 textures, 8192 storage textures; a device fills min(capacity, its limit); Metal lays arrays out at these sizes |
 | push block | `PUSH_CONSTANT_SIZE`, 128 bytes; the index buffer is the only buffer binding |
+| globals | the null page's address, then, on Vulkan, a zero for `nx_absent_address` |
 | null page | `NX_NULL_PAGE_BYTES`, 128 KiB of zeros, its address in the globals |
 
 A texture's sampled slot is its handle index, so the texture capacity bounds
@@ -201,11 +202,14 @@ Atomics: `atomic_add` on `NxPtr<uint>` and `NxPtr<int>`; `atomic_min`,
 null `NxPtr` reads zeros: Mali compilers move a load above the check that
 guards it, so loads read a zeroed null page in place of address zero.
 `is_valid()` still means absent, and a store or atomic through null still
-faults. Never put a load under its own pointer's `is_valid()`
-(`p.is_valid() ? p.load(i) : 0`): inside the check the compiler knows the
-address is not zero, folds the null page away and may still hoist the load,
-so Mali reads address zero and loses the device. Load unguarded. A shader
-that reads a raw address offsets it with `nx_readable`.
+faults. Test a pointer with `is_valid()`, never `p.value != 0`: past a test
+against a constant zero the compiler knows the address is not zero and drops
+the null page from the loads, and Mali may still hoist them, read address zero
+and lose the device. Android shaders are compiled with `NX_HOISTED_LOADS`
+(in `NX_GFX_SHADER_DEFINES`), where `is_valid()` compares with a zero from the
+globals, which no compiler can fold; elsewhere it is the constant, which costs
+a guarded load no second check. A shader that reads a raw address offsets it
+with `nx_readable` and tests it against `nx_absent_address()`.
 
 Compile with `nx_gfx_compile_slang` (`cmake/NxGfxShaders.cmake`) or its
 flags. A shader needing more than SPIR-V 1.3 (mesh shaders and ray queries
