@@ -596,7 +596,8 @@ submitted without it has completed, or with the device.
 `device_desc::gpu_crash_mode` selects the crash service. `Disabled` collects
 nothing; `Basic` records the device, the failed native operation, its result
 and the last submitted frame; `Detailed` adds diagnostics that may cost
-driver time. Reports go to nx-foundation's crash directory as the
+driver time; `Serialized` also runs the debug groups one after another, for
+finding a loss. Reports go to nx-foundation's crash directory as the
 `gpu-crash` kind: a versioned `gpu-report.json` naming the GPU objects
 involved (late address-binding events resolved against a bounded inventory),
 with vendor data as bounded attachments listed in its `attachments`.
@@ -619,10 +620,14 @@ logs which it took:
 | NVIDIA | Nsight Aftermath, where the build found its SDK and its library loads, plus buffer markers |
 | any GPU whose driver has `VK_AMD_buffer_marker` (AMD's and NVIDIA's do) | buffer markers |
 | any other | none; the report has the device fault only |
+| any, in `Serialized` mode | buffer fills |
 
 Buffer markers have the GPU write when each debug group starts and ends, to
 memory a lost device leaves readable, so the report lists the last groups and
-which were running.
+which were running. `Serialized` mode gives the same list on every GPU, phones'
+too, by filling the word between two full barriers. That keeps groups from
+overlapping, so it is slow, and a loss it makes go away points at a missing
+barrier. A group inside a render pass is not marked.
 
 Nsight Aftermath (`NX_GFX_AFTERMATH_SDK`, found under an installed Nsight
 Graphics by default) starts once an NVIDIA GPU is chosen, before the device is

@@ -12,6 +12,9 @@ enum class gpu_crash_mode : u8 {
   Disabled,
   Basic,
   Detailed,
+  /// Detailed, with every debug group waiting for the one before it, so that
+  /// any GPU can say which one it was lost in. Slow: for finding a loss.
+  Serialized,
 };
 
 /// Terminal health reported by an RHI device. A lost device cannot be made

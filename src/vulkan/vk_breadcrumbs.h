@@ -45,17 +45,26 @@ public:
     State state = State::NotStarted;
   };
 
-  /// False where it could not get its memory; marks then do nothing.
-  [[nodiscard]] bool init(const VolkDeviceTable &vk, VmaAllocator allocator);
+  /// False where it could not get its memory; marks then do nothing. Where
+  /// @p serialized, a mark is a buffer fill between full barriers, which every
+  /// driver has, rather than VK_AMD_buffer_marker.
+  [[nodiscard]] bool init(const VolkDeviceTable &vk, VmaAllocator allocator,
+                          bool serialized);
   void shutdown() noexcept;
   [[nodiscard]] bool active() const noexcept {
     return m_buffer != VK_NULL_HANDLE;
   }
 
+  [[nodiscard]] bool serialized() const noexcept {
+    return active() && m_serialized;
+  }
+
   /// Marks a debug group named @p label beginning on @p cmd, and returns what
-  /// end() takes for it.
-  [[nodiscard]] u32 begin(VkCommandBuffer cmd, u64 label) noexcept;
-  void end(VkCommandBuffer cmd, u32 mark) noexcept;
+  /// end() takes for it. Serialized, one @p in_pass goes unmarked, as a render
+  /// pass takes no fill.
+  [[nodiscard]] u32 begin(VkCommandBuffer cmd, u64 label,
+                          bool in_pass) noexcept;
+  void end(VkCommandBuffer cmd, u32 mark, bool in_pass) noexcept;
 
   /// The last @p most groups marked, oldest first.
   [[nodiscard]] nx::vector<Entry> recent(usize most) const;
@@ -67,11 +76,15 @@ public:
                                               u32 next, usize most);
 
 private:
+  void write(VkCommandBuffer cmd, VkPipelineStageFlagBits stage, u64 word,
+             u32 value) const noexcept;
+
   const VolkDeviceTable *m_vk = nullptr;
   VmaAllocator m_allocator = VK_NULL_HANDLE;
   VkBuffer m_buffer = VK_NULL_HANDLE;
   VmaAllocation m_allocation = VK_NULL_HANDLE;
   const u32 *m_words = nullptr;
+  bool m_serialized = false;
   std::atomic<u32> m_next{1};
 };
 

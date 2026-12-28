@@ -36,6 +36,7 @@ public:
   /// Names the debug groups breadcrumbs and checkpoints mark.
   [[nodiscard]] VulkanPassLabels &labels() noexcept { return m_labels; }
   [[nodiscard]] bool detailed() const noexcept { return m_detailed; }
+  [[nodiscard]] bool serialized() const noexcept { return m_serialized; }
   [[nodiscard]] gfx::gpu_device_status status() const noexcept {
     return m_lost.load(std::memory_order_acquire)
                ? gfx::gpu_device_status::Lost
@@ -100,6 +101,7 @@ private:
   u64 m_object_sequence = 0;
   bool m_enabled = true;
   bool m_detailed = true;
+  bool m_serialized = false;
   bool m_break_on_validation_error = false;
   bool m_vendor_binary = false;
   bool m_address_tracking = false;

@@ -125,7 +125,7 @@ void configure_gpu_crash_reporting(MetalDeviceState &state,
                                    const gfx::gpu_crash_mode mode,
                                    const nx::string_view device_name) {
   const bool enabled = mode != gfx::gpu_crash_mode::Disabled;
-  state.gpu_crash_detailed = mode == gfx::gpu_crash_mode::Detailed;
+  state.gpu_crash_detailed = mode >= gfx::gpu_crash_mode::Detailed;
   state.gpu_crash_observer = [[NXMetalGpuCrashObserver alloc]
       initWithDeviceName:device_name
          reportingEnabled:enabled];

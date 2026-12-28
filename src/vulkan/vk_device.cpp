@@ -628,7 +628,7 @@ bool VulkanDevice::create_instance(const gfx::device_desc &desc) {
   info.ppEnabledLayerNames = layers.data();
 
   VkDebugUtilsMessengerCreateInfoEXT messenger_info = debug_messenger_info(
-      m_gpu_crash, desc.gpu_crash_mode == gfx::gpu_crash_mode::Detailed, false);
+      m_gpu_crash, desc.gpu_crash_mode >= gfx::gpu_crash_mode::Detailed, false);
   if (m_debug_utils)
     info.pNext = &messenger_info;
 
@@ -1655,11 +1655,13 @@ bool VulkanDevice::init(const gfx::device_desc &desc) {
                        properties[graphics_family()].timestampValidBits,
                        copy_bits, calibrated, !m_caps.memoryless_attachments);
   }
-  if (m_gpu_crash.enabled() && m_gpu_crash.detailed() && m_routes.buffer_marker)
-    (void)m_breadcrumbs.init(m_vk, m_allocator);
+  if (m_gpu_crash.serialized() ||
+      (m_gpu_crash.detailed() && m_routes.buffer_marker))
+    (void)m_breadcrumbs.init(m_vk, m_allocator, m_gpu_crash.serialized());
   if (m_gpu_crash.detailed())
     nx::logi(nx::log::rhi, "GPU breadcrumbs: {}",
              m_gpu_crash.aftermath().active() ? "Nsight Aftermath"
+             : m_breadcrumbs.serialized()     ? "serialized buffer fills"
              : m_breadcrumbs.active()         ? "VK_AMD_buffer_marker"
                                               : "none, the device fault only");
 #if NX_PROFILE_ENABLED

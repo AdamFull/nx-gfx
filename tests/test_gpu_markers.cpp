@@ -60,18 +60,21 @@ TEST_CASE("gpu markers: off, debug groups time nothing") {
 
 TEST_CASE("gpu markers: detailed crash reports mark debug groups as the GPU "
           "reaches them, without Aftermath too") {
-  nx::gfx::test::OwnedDevice owned;
-  if (!owned.init({.application_name = "nx gpu marker tests",
-                   .gpu_crash_mode = gfx::gpu_crash_mode::Detailed}))
-    SKIP_NO_DEVICE();
-  gfx::device &device = owned;
-  run_and_read(device, [](gfx::command_list &list) {
-    gfx::push_debug_group(list, "outer");
-    gfx::push_debug_group(list, "inner");
-    gfx::pop_debug_group(list);
-    gfx::pop_debug_group(list);
-  });
-  CHECK(gfx::device_status(device) == gfx::gpu_device_status::Ready);
+  for (const gfx::gpu_crash_mode mode :
+       {gfx::gpu_crash_mode::Detailed, gfx::gpu_crash_mode::Serialized}) {
+    nx::gfx::test::OwnedDevice owned;
+    if (!owned.init({.application_name = "nx gpu marker tests",
+                     .gpu_crash_mode = mode}))
+      SKIP_NO_DEVICE();
+    gfx::device &device = owned;
+    run_and_read(device, [](gfx::command_list &list) {
+      gfx::push_debug_group(list, "outer");
+      gfx::push_debug_group(list, "inner");
+      gfx::pop_debug_group(list);
+      gfx::pop_debug_group(list);
+    });
+    CHECK(gfx::device_status(device) == gfx::gpu_device_status::Ready);
+  }
 }
 
 TEST_CASE("gpu markers: groups come back named, nested, in order and timed") {

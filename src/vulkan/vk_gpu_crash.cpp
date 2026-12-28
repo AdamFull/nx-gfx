@@ -115,7 +115,8 @@ void VulkanGpuCrashReporter::configure(
     const gfx::gpu_crash_mode mode, const bool break_on_validation_error,
     const nx::string_view application) noexcept {
   m_enabled = mode != gfx::gpu_crash_mode::Disabled;
-  m_detailed = mode == gfx::gpu_crash_mode::Detailed;
+  m_detailed = mode >= gfx::gpu_crash_mode::Detailed;
+  m_serialized = mode == gfx::gpu_crash_mode::Serialized;
   m_break_on_validation_error = break_on_validation_error;
   m_application = nx::string(application);
 }

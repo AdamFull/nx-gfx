@@ -47,9 +47,11 @@ nx::string VulkanPassLabels::name(const u64 id) const {
 }
 
 bool VulkanBreadcrumbs::init(const VolkDeviceTable &vk,
-                             const VmaAllocator allocator) {
+                             const VmaAllocator allocator,
+                             const bool serialized) {
   m_vk = &vk;
-  if (m_vk->vkCmdWriteBufferMarkerAMD == nullptr)
+  m_serialized = serialized;
+  if (!m_serialized && m_vk->vkCmdWriteBufferMarkerAMD == nullptr)
     return false;
   VkBufferCreateInfo info{VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO};
   info.size = u64{ENTRIES} * 2u * sizeof(u32);
@@ -79,28 +81,46 @@ void VulkanBreadcrumbs::shutdown() noexcept {
   m_allocator = VK_NULL_HANDLE;
 }
 
-u32 VulkanBreadcrumbs::begin(const VkCommandBuffer cmd,
-                             const u64 label) noexcept {
-  if (m_buffer == VK_NULL_HANDLE)
+void VulkanBreadcrumbs::write(const VkCommandBuffer cmd,
+                              const VkPipelineStageFlagBits stage,
+                              const u64 word, const u32 value) const noexcept {
+  const u64 offset = word * sizeof(u32);
+  if (!m_serialized) {
+    m_vk->vkCmdWriteBufferMarkerAMD(cmd, stage, m_buffer, offset, value);
+    return;
+  }
+  VkMemoryBarrier all{VK_STRUCTURE_TYPE_MEMORY_BARRIER};
+  all.srcAccessMask = VK_ACCESS_MEMORY_WRITE_BIT;
+  all.dstAccessMask = VK_ACCESS_MEMORY_READ_BIT | VK_ACCESS_MEMORY_WRITE_BIT;
+  const auto barrier = [&](const VkPipelineStageFlags to) {
+    m_vk->vkCmdPipelineBarrier(cmd, VK_PIPELINE_STAGE_ALL_COMMANDS_BIT, to, 0,
+                               1, &all, 0, nullptr, 0, nullptr);
+  };
+  barrier(VK_PIPELINE_STAGE_ALL_COMMANDS_BIT);
+  m_vk->vkCmdFillBuffer(cmd, m_buffer, offset, sizeof(u32), value);
+  barrier(VK_PIPELINE_STAGE_ALL_COMMANDS_BIT | VK_PIPELINE_STAGE_HOST_BIT);
+}
+
+u32 VulkanBreadcrumbs::begin(const VkCommandBuffer cmd, const u64 label,
+                             const bool in_pass) noexcept {
+  if (m_buffer == VK_NULL_HANDLE || (m_serialized && in_pass))
     return 0;
   u32 number = m_next.fetch_add(1, std::memory_order_relaxed) & NUMBER_MASK;
   if (number == 0)
     number = m_next.fetch_add(1, std::memory_order_relaxed) & NUMBER_MASK;
   const u32 mark = number << LABEL_BITS |
                    (label <= LABEL_MASK ? static_cast<u32>(label) : 0u);
-  m_vk->vkCmdWriteBufferMarkerAMD(
-      cmd, VK_PIPELINE_STAGE_TOP_OF_PIPE_BIT, m_buffer,
-      u64{number % ENTRIES} * 2u * sizeof(u32), mark);
+  write(cmd, VK_PIPELINE_STAGE_TOP_OF_PIPE_BIT, u64{number % ENTRIES} * 2u,
+        mark);
   return mark;
 }
 
-void VulkanBreadcrumbs::end(const VkCommandBuffer cmd,
-                            const u32 mark) noexcept {
-  if (m_buffer == VK_NULL_HANDLE || mark == 0)
+void VulkanBreadcrumbs::end(const VkCommandBuffer cmd, const u32 mark,
+                            const bool in_pass) noexcept {
+  if (m_buffer == VK_NULL_HANDLE || mark == 0 || (m_serialized && in_pass))
     return;
-  m_vk->vkCmdWriteBufferMarkerAMD(
-      cmd, VK_PIPELINE_STAGE_BOTTOM_OF_PIPE_BIT, m_buffer,
-      u64{number_of(mark) % ENTRIES} * 2u * sizeof(u32) + sizeof(u32), mark);
+  write(cmd, VK_PIPELINE_STAGE_BOTTOM_OF_PIPE_BIT,
+        u64{number_of(mark) % ENTRIES} * 2u + 1u, mark);
 }
 
 nx::vector<VulkanBreadcrumbs::Entry>
