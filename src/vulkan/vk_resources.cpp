@@ -663,7 +663,11 @@ VulkanDevice::create_buffer(const gfx::buffer_desc &desc,
 
   VkBufferCreateInfo info{VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO};
   info.size = desc.size;
-  info.usage = to_vk_buffer_usage(desc.usage) | extra_usage;
+  gfx::buffer_usage_flags usage = desc.usage;
+  if (m_indirect_bounce != VK_NULL_HANDLE &&
+      (usage & gfx::buffer_usage::Indirect))
+    usage |= gfx::buffer_usage::CopySrc | gfx::buffer_usage::CopyDst;
+  info.usage = to_vk_buffer_usage(usage) | extra_usage;
   info.sharingMode = VK_SHARING_MODE_EXCLUSIVE;
 
   VmaAllocationCreateInfo alloc_info{};
@@ -687,7 +691,7 @@ VulkanDevice::create_buffer(const gfx::buffer_desc &desc,
   }
 
   buffer.size = desc.size;
-  buffer.usage = desc.usage;
+  buffer.usage = usage;
   buffer.mapped =
       desc.persistently_mapped ? allocation_info.pMappedData : nullptr;
 
@@ -1024,6 +1028,50 @@ bool VulkanCommandContext::copy_buffer(
   return true;
 }
 
+void VulkanCommandContext::bounce_indirect(const VulkanBuffer &buffer,
+                                           const gfx::buffer_barrier &desc) {
+  const VkBuffer bounce = m_device->indirect_bounce();
+  if (bounce == VK_NULL_HANDLE || m_in_render_pass ||
+      desc.to != gfx::resource_state::IndirectBuffer ||
+      (desc.from != gfx::resource_state::ShaderWriteOnly &&
+       desc.from != gfx::resource_state::ShaderReadWrite &&
+       desc.from != gfx::resource_state::ShaderReadOnly) ||
+      !(buffer.usage & gfx::buffer_usage::CopySrc) ||
+      !(buffer.usage & gfx::buffer_usage::CopyDst) ||
+      desc.offset >= buffer.size)
+    return;
+
+  const auto order = [&](const VkStateInfo &src, const VkStateInfo &dst) {
+    VkMemoryBarrier2 barrier{VK_STRUCTURE_TYPE_MEMORY_BARRIER_2};
+    barrier.srcStageMask = src.stage;
+    barrier.srcAccessMask = to_memory_access(src.access);
+    barrier.dstStageMask = dst.stage;
+    barrier.dstAccessMask = to_memory_access(dst.access);
+    VkDependencyInfo dependency{VK_STRUCTURE_TYPE_DEPENDENCY_INFO};
+    dependency.memoryBarrierCount = 1;
+    dependency.pMemoryBarriers = &barrier;
+    m_device->vk().vkCmdPipelineBarrier2KHR(m_cmd, &dependency);
+  };
+  VkStateInfo copy = m_device->state_info(gfx::resource_state::CopySrc);
+  copy.access |= m_device->state_info(gfx::resource_state::CopyDst).access;
+
+  const u64 left = buffer.size - desc.offset;
+  const u64 end = desc.offset + (desc.size < left ? desc.size : left);
+  order(m_device->state_info(desc.from), copy);
+  for (u64 at = desc.offset; at < end;) {
+    const u64 size = end - at < VulkanDevice::INDIRECT_BOUNCE_SIZE
+                         ? end - at
+                         : VulkanDevice::INDIRECT_BOUNCE_SIZE;
+    const VkBufferCopy out{at, 0, size};
+    const VkBufferCopy back{0, at, size};
+    m_device->vk().vkCmdCopyBuffer(m_cmd, buffer.buffer, bounce, 1, &out);
+    order(copy, copy);
+    m_device->vk().vkCmdCopyBuffer(m_cmd, bounce, buffer.buffer, 1, &back);
+    at += size;
+    order(copy, at < end ? copy : m_device->state_info(desc.to));
+  }
+}
+
 void VulkanCommandContext::barrier(const gfx::texture_barrier *textures,
                                    const u32 texture_count,
                                    const gfx::buffer_barrier *buffers,
@@ -1127,6 +1175,10 @@ void VulkanCommandContext::barrier(const gfx::texture_barrier *textures,
   dependency.bufferMemoryBarrierCount = nx::cast<u32>(buffer_barriers.size());
   dependency.pBufferMemoryBarriers = buffer_barriers.data();
   m_device->vk().vkCmdPipelineBarrier2KHR(m_cmd, &dependency);
+
+  for (u32 i = 0; i < buffer_count; ++i)
+    if (const VulkanBuffer *buffer = m_device->buffer(buffers[i].buffer))
+      bounce_indirect(*buffer, buffers[i]);
 }
 
 namespace {
@@ -1465,8 +1517,7 @@ void VulkanCommandContext::pop_debug_group() {
   if (m_markers != nullptr)
     m_device->gpu_markers().pop(*m_markers, m_cmd);
   if (!m_breadcrumbs.empty()) {
-    m_device->breadcrumbs().end(m_cmd, m_breadcrumbs.back(),
-                               m_in_render_pass);
+    m_device->breadcrumbs().end(m_cmd, m_breadcrumbs.back(), m_in_render_pass);
     m_breadcrumbs.pop_back();
   }
   if (!m_device->debug_utils_enabled())

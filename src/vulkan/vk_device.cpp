@@ -808,6 +808,8 @@ bool VulkanDevice::select_physical_device() {
   maintenance.pNext = &subgroup;
   if (m_routes.core_13)
     subgroup.pNext = &subgroup_sizes;
+  VkPhysicalDeviceDriverProperties driver{
+      VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_DRIVER_PROPERTIES};
   VkPhysicalDeviceProperties2 props{
       VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_PROPERTIES_2};
   props.pNext = &indexing;
@@ -817,8 +819,14 @@ bool VulkanDevice::select_physical_device() {
     acceleration.pNext = props.pNext;
     props.pNext = &acceleration;
   }
+  if (selected_properties.apiVersion >= VK_API_VERSION_1_2 &&
+      m_instance_api_version >= VK_API_VERSION_1_2) {
+    driver.pNext = props.pNext;
+    props.pNext = &driver;
+  }
   m_vki.vkGetPhysicalDeviceProperties2(m_physical_device, &props);
 
+  m_driver_id = driver.driverID;
   m_device_name = props.properties.deviceName;
   m_caps.device_name = m_device_name;
   m_caps.api_version = props.properties.apiVersion < m_instance_api_version
@@ -1504,6 +1512,24 @@ bool VulkanDevice::create_allocator() {
   info.preferredLargeHeapBlockSize = 32ull << 20;
 
   NX_VK_DEVICE_TRY(*this, vmaCreateAllocator(&info, &m_allocator));
+
+  // Adreno 830 (0800.72) loses the device on indirect commands a shader
+  // wrote, whatever barrier follows the write, unless a copy wrote them last.
+  if (m_driver_id == VK_DRIVER_ID_QUALCOMM_PROPRIETARY) {
+    VkBufferCreateInfo bounce{VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO};
+    bounce.size = INDIRECT_BOUNCE_SIZE;
+    bounce.usage =
+        VK_BUFFER_USAGE_TRANSFER_SRC_BIT | VK_BUFFER_USAGE_TRANSFER_DST_BIT;
+    bounce.sharingMode = VK_SHARING_MODE_EXCLUSIVE;
+    VmaAllocationCreateInfo memory{};
+    memory.usage = VMA_MEMORY_USAGE_AUTO_PREFER_DEVICE;
+    NX_VK_DEVICE_TRY(*this,
+                     vmaCreateBuffer(m_allocator, &bounce, &memory,
+                                     &m_indirect_bounce,
+                                     &m_indirect_bounce_allocation, nullptr));
+    vmaSetAllocationName(m_allocator, m_indirect_bounce_allocation,
+                         "indirect bounce");
+  }
   return true;
 }
 
@@ -1784,6 +1810,12 @@ void VulkanDevice::shutdown() noexcept {
     m_timeline = VK_NULL_HANDLE;
   }
 
+  if (m_indirect_bounce != VK_NULL_HANDLE) {
+    vmaDestroyBuffer(m_allocator, m_indirect_bounce,
+                     m_indirect_bounce_allocation);
+    m_indirect_bounce = VK_NULL_HANDLE;
+    m_indirect_bounce_allocation = nullptr;
+  }
   if (m_allocator != VK_NULL_HANDLE) {
     vmaDestroyAllocator(m_allocator);
     m_allocator = VK_NULL_HANDLE;

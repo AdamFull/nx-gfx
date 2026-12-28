@@ -119,6 +119,11 @@ barrier over the whole texture may advance it; one over part of it passes
 agrees again. The three `AccelerationStructure*`
 states are under Acceleration structures.
 
+On Qualcomm's own Vulkan driver, a buffer barrier from a shader's state to
+`IndirectBuffer` also copies the range out and back: that driver can lose the
+device on commands a shader wrote last. Place it outside a pass, over only the
+range the commands take.
+
 ## Bindless resources
 
 Every texture, storage view and sampler gets a slot in one bindless table,

@@ -371,6 +371,11 @@ public:
 private:
   friend class VulkanDevice;
 
+  /// Copies what @p desc hands to indirect commands out of @p buffer and back
+  /// (VulkanDevice::indirect_bounce).
+  void bounce_indirect(const VulkanBuffer &buffer,
+                       const gfx::buffer_barrier &desc);
+
   VkCommandBuffer m_cmd = VK_NULL_HANDLE;
   VulkanDevice *m_device = nullptr;
   VulkanGpuProfiler::Zones *m_zones = nullptr;
@@ -805,6 +810,13 @@ public:
   [[nodiscard]] VulkanGpuProfiler &gpu_profiler() noexcept {
     return m_gpu_profiler;
   }
+  /// What indirect commands a shader wrote are copied through before they are
+  /// read, INDIRECT_BOUNCE_SIZE bytes at a time; null where they need not be.
+  [[nodiscard]] VkBuffer indirect_bounce() const noexcept {
+    return m_indirect_bounce;
+  }
+  static constexpr u64 INDIRECT_BOUNCE_SIZE = 64 * 1024;
+
   [[nodiscard]] VulkanBreadcrumbs &breadcrumbs() noexcept {
     return m_breadcrumbs;
   }
@@ -990,10 +1002,13 @@ private:
   nx::string m_pipeline_representations;
   VkDevice m_device = VK_NULL_HANDLE;
   VmaAllocator m_allocator = VK_NULL_HANDLE;
+  VkBuffer m_indirect_bounce = VK_NULL_HANDLE;
+  VmaAllocation m_indirect_bounce_allocation = nullptr;
   gfx::device_caps m_caps;
   nx::string m_device_name;
   nx::string m_init_error;
   gfx::device_init_report m_init_report;
+  VkDriverId m_driver_id = static_cast<VkDriverId>(0);
   bool m_debug_utils = false;
   bool m_sync_validation = false;
   /// Every instance and device extension enabled, the clients' among them.

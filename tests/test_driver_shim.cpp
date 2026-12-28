@@ -20,6 +20,7 @@
 
 #include <atomic>
 #include <cstring>
+#include <vector>
 
 namespace gfx = nx::gfx;
 
@@ -37,7 +38,12 @@ struct Shim {
   bool present_out_of_date = false;
   /// A Vulkan 1.2 driver without drawIndirectCount.
   bool no_draw_indirect_count = false;
+  /// Qualcomm's own driver, by its driver ID.
+  bool qualcomm = false;
+  PFN_vkGetPhysicalDeviceProperties2 properties = nullptr;
+  PFN_vkCmdCopyBuffer copy_buffer = nullptr;
   std::atomic<u32> presents{0};
+  std::atomic<u32> copies{0};
 };
 Shim g_shim;
 
@@ -63,8 +69,32 @@ VKAPI_ATTR void VKAPI_CALL features(const VkPhysicalDevice device,
           ->drawIndirectCount = VK_FALSE;
 }
 
+VKAPI_ATTR void VKAPI_CALL properties(const VkPhysicalDevice device,
+                                      VkPhysicalDeviceProperties2 *const out) {
+  g_shim.properties(device, out);
+  for (auto *next = static_cast<VkBaseOutStructure *>(out->pNext);
+       next != nullptr; next = next->pNext)
+    if (next->sType == VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_DRIVER_PROPERTIES &&
+        g_shim.qualcomm)
+      reinterpret_cast<VkPhysicalDeviceDriverProperties *>(next)->driverID =
+          VK_DRIVER_ID_QUALCOMM_PROPRIETARY;
+}
+
+VKAPI_ATTR void VKAPI_CALL copy_buffer(const VkCommandBuffer cmd,
+                                       const VkBuffer from, const VkBuffer to,
+                                       const u32 count,
+                                       const VkBufferCopy *const regions) {
+  g_shim.copies.fetch_add(1, std::memory_order_relaxed);
+  g_shim.copy_buffer(cmd, from, to, count, regions);
+}
+
 VKAPI_ATTR PFN_vkVoidFunction VKAPI_CALL device_proc(const VkDevice device,
                                                      const char *const name) {
+  if (std::strcmp(name, "vkCmdCopyBuffer") == 0) {
+    g_shim.copy_buffer =
+        reinterpret_cast<PFN_vkCmdCopyBuffer>(g_shim.device_proc(device, name));
+    return reinterpret_cast<PFN_vkVoidFunction>(&copy_buffer);
+  }
   if (std::strcmp(name, "vkQueuePresentKHR") != 0)
     return g_shim.device_proc(device, name);
   g_shim.present = reinterpret_cast<PFN_vkQueuePresentKHR>(
@@ -84,6 +114,11 @@ instance_proc(const VkInstance instance, const char *const name) {
         g_shim.instance_proc(instance, name));
     return reinterpret_cast<PFN_vkVoidFunction>(&features);
   }
+  if (std::strcmp(name, "vkGetPhysicalDeviceProperties2") == 0) {
+    g_shim.properties = reinterpret_cast<PFN_vkGetPhysicalDeviceProperties2>(
+        g_shim.instance_proc(instance, name));
+    return reinterpret_cast<PFN_vkVoidFunction>(&properties);
+  }
   return g_shim.instance_proc(instance, name);
 }
 
@@ -95,12 +130,14 @@ void *resolve(void *, const char *const symbol) noexcept {
 
 /// A device on the shim, which @p loader lends the system driver to.
 [[nodiscard]] bool init_shimmed(nx::gfx::test::OwnedDevice &device,
-                                const nx::gfx::test::OwnedDevice &loader) {
+                                const nx::gfx::test::OwnedDevice &loader,
+                                const bool validation = false) {
   g_shim.instance_proc = reinterpret_cast<PFN_vkGetInstanceProcAddr>(
       gfx::native(loader).get_instance_proc_addr);
   REQUIRE(g_shim.instance_proc != nullptr);
   g_shim.presents.store(0, std::memory_order_relaxed);
   gfx::device_desc desc{.application_name = "nx driver shim tests"};
+  desc.enable_validation = desc.enable_validation || validation;
   desc.native_driver = {
       .context = nullptr, .resolve = &resolve, .identity = "driver shim"};
   return device.init(desc);
@@ -150,6 +187,65 @@ TEST_CASE("gfx driver shim: a Vulkan 1.2 device without drawIndirectCount "
   CHECK_FALSE(gfx::caps(device).draw_indirect_count);
   REQUIRE(gfx::begin_headless_frame(device) != nullptr);
   REQUIRE(gfx::end_headless_frame(device));
+}
+
+TEST_CASE("gfx driver shim: indirect commands a shader wrote are copied out "
+          "and back on Qualcomm's driver, and left whole") {
+  nx::gfx::test::OwnedDevice loader;
+  if (!loader.init({.application_name = "nx driver shim loader"}))
+    SKIP_NO_DEVICE();
+  if (gfx::native(loader).api_version < VK_API_VERSION_1_2)
+    SKIP("the device predates Vulkan 1.2");
+  g_shim.no_draw_indirect_count = false;
+  g_shim.present_out_of_date = false;
+  for (const bool qualcomm : {false, true}) {
+    g_shim.qualcomm = qualcomm;
+    nx::gfx::test::OwnedDevice device;
+    REQUIRE(init_shimmed(device, loader, true));
+    g_shim.qualcomm = false;
+
+    // Past one trip through the bounce, and from an offset.
+    constexpr u32 WORDS = 40000;
+    constexpr u32 FIRST = 4;
+    const gfx::buffer_handle args =
+        gfx::create_buffer(device, {.name = "shimmed args",
+                                    .size = WORDS * sizeof(u32),
+                                    .usage = gfx::buffer_usage::Indirect |
+                                             gfx::buffer_usage::Storage,
+                                    .memory = gfx::memory_usage::Readback,
+                                    .persistently_mapped = true});
+    REQUIRE(args.valid());
+    std::vector<u32> written(WORDS);
+    for (u32 i = 0; i < WORDS; ++i)
+      written[i] = i * 2654435761u;
+    std::memcpy(gfx::buffer_mapped(device, args), written.data(),
+                WORDS * sizeof(u32));
+
+    gfx::command_list *cmd = gfx::begin_headless_frame(device);
+    REQUIRE(cmd != nullptr);
+    g_shim.copies.store(0, std::memory_order_relaxed);
+    const gfx::buffer_barrier read{.buffer = args,
+                                   .from = gfx::resource_state::ShaderWriteOnly,
+                                   .to = gfx::resource_state::IndirectBuffer,
+                                   .offset = FIRST * sizeof(u32)};
+    gfx::barrier(*cmd, nullptr, 0, &read, 1);
+    CHECK(g_shim.copies.load(std::memory_order_relaxed) ==
+          (qualcomm ? 6u : 0u));
+    const gfx::buffer_barrier unwritten{
+        .buffer = args,
+        .from = gfx::resource_state::CopyDst,
+        .to = gfx::resource_state::IndirectBuffer};
+    gfx::barrier(*cmd, nullptr, 0, &unwritten, 1);
+    CHECK(g_shim.copies.load(std::memory_order_relaxed) ==
+          (qualcomm ? 6u : 0u));
+    REQUIRE(gfx::end_headless_frame(device));
+    gfx::wait_idle(device);
+
+    CHECK(std::memcmp(gfx::buffer_mapped(device, args), written.data(),
+                      WORDS * sizeof(u32)) == 0);
+    gfx::destroy_buffer(device, args);
+    CHECK(gfx::validation_errors(device) == 0u);
+  }
 }
 
 #if defined(_WIN32)
