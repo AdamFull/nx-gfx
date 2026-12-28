@@ -25,9 +25,8 @@ struct TestDevice {
 
 } // namespace
 
-TEST_CASE(
-    "shader pointers: a load keeps its own null check behind its pointer's "
-    "is_valid") {
+TEST_CASE("shader pointers: a load is volatile and keeps its own null check "
+          "behind its pointer's is_valid") {
   TestDevice fixture;
   if (!fixture.ready)
     SKIP_NO_DEVICE();
@@ -42,17 +41,25 @@ TEST_CASE(
   // One comparison for is_valid and one for the load. Merged into one, the
   // load has no null page left where a compiler moves it above the check.
   constexpr u32 OP_INOT_EQUAL = 171;
+  constexpr u32 OP_LOAD = 61;
+  constexpr u32 LOAD_ACCESS_WORD = 4;
+  constexpr u32 ACCESS_VOLATILE = 1;
   constexpr usize HEADER_WORDS = 5;
   nx::vector<u32> words(code->size() / sizeof(u32));
   std::memcpy(words.data(), code->data(), words.size() * sizeof(u32));
   u32 comparisons = 0;
+  u32 volatile_loads = 0;
   for (usize at = HEADER_WORDS; at < words.size();) {
     comparisons += (words[at] & 0xFFFFu) == OP_INOT_EQUAL ? 1u : 0u;
     const u32 length = words[at] >> 16;
     REQUIRE(length > 0u);
+    if ((words[at] & 0xFFFFu) == OP_LOAD && length > LOAD_ACCESS_WORD &&
+        (words[at + LOAD_ACCESS_WORD] & ACCESS_VOLATILE) != 0u)
+      ++volatile_loads;
     at += length;
   }
   CHECK(comparisons == 2u);
+  CHECK(volatile_loads == 1u);
 
   const gfx::shader_handle shader = nx::gfx::test::create_shader(
       device,

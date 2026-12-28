@@ -1,6 +1,9 @@
 // Reads a word only where its pointer says it is there, for a test to look at
 // what the compiler makes of the check.
 import nxg_ptr;
+import nxg_core;
+
+export public static const bool nx_guards_loads = true;
 
 struct Push {
   NxPtr<uint> from;

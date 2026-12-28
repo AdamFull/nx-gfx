@@ -120,6 +120,20 @@ public uint64_t nx_readable(uint64_t address, uint64_t offset) {
     return address != 0 ? address + offset : nx_null_address();
 }
 
+/// Under NX_HOISTED_LOADS, whether a program's loads stay behind every check
+/// that guards them, not a null one alone: export it true where a guarded
+/// index can be out of range. It keeps the driver from merging loads too.
+public extern static const bool nx_guards_loads = false;
+
+[ForceInline]
+public T nx_load_word<T>(T* from) {
+#if defined(NX_HOISTED_LOADS)
+    if (nx_guards_loads)
+        return spirv_asm { result:$$T = OpLoad $from Volatile|Aligned 4; };
+#endif
+    return *from;
+}
+
 #if !defined(NX_TARGET_METAL)
 
 // Cube, array and 3D textures share the 2D tables: a slot holds a view of its

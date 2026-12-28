@@ -26,7 +26,7 @@ F load_raw<F>(uint64_t address)
     uint words[word_count];
     uint4* vectors = (uint4*)address;
     [ForceUnroll] for (uint v = 0; v < vector_count; ++v) {
-        const uint4 word = vectors[v];
+        const uint4 word = nx_load_word(vectors + v);
         words[v * 4u + 0u] = word.x;
         words[v * 4u + 1u] = word.y;
         words[v * 4u + 2u] = word.z;
@@ -34,7 +34,7 @@ F load_raw<F>(uint64_t address)
     }
     uint* scalars = (uint*)address;
     [ForceUnroll] for (uint w = vector_words; w < word_count; ++w)
-        words[w] = scalars[w];
+        words[w] = nx_load_word(scalars + w);
     return reinterpret<F>(words);
 }
 

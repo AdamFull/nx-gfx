@@ -214,7 +214,14 @@ and lose the device. Android shaders are compiled with `NX_HOISTED_LOADS`
 (in `NX_GFX_SHADER_DEFINES`), where `is_valid()` compares with a zero from the
 globals, which no compiler can fold; elsewhere it is the constant, which costs
 a guarded load no second check. A shader that reads a raw address offsets it
-with `nx_readable` and tests it against `nx_absent_address()`.
+with `nx_readable`, tests it against `nx_absent_address()` and loads through
+`nx_load_word`.
+
+The null page does not cover a guarded index out of range. A program that has
+one, as a large lit fragment shader does, exports `nx_guards_loads` as true:
+its loads are then volatile under `NX_HOISTED_LOADS`, which Mali does not
+move. Leave it out elsewhere: the driver no longer merges such loads, which
+costs a frame several percent when every shader does it.
 
 A vertex shader that reads its index from a buffer clamps `SV_VertexID` to the
 draw's own count. Mali shades a few vertices past a draw's last: their
