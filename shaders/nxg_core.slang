@@ -99,6 +99,20 @@ public SamplerState get_sampler(uint index) {
 
 #endif
 
+// Always true, and makes the driver give each thread a kilobyte of stack.
+// Mali r54p3 gives a large fragment shader less than it spills, and threads
+// then overwrite each other's values. @p seed is any value of the thread's.
+public bool nx_reserve_stack(uint seed) {
+#if defined(NX_SPILLED_STACK)
+    uint kept[256];
+    const uint slot = seed & 255u;
+    kept[slot] = seed;
+    return kept[(slot + uint(nx_absent_address())) & 255u] == seed;
+#else
+    return true;
+#endif
+}
+
 // The address to read @p offset bytes past @p address from. Mali compilers
 // move device loads above the check that guards them, so a null address must
 // read the zeroed null page rather than fault.

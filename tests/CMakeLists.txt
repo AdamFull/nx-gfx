@@ -40,10 +40,11 @@ nx_gfx_compile_slang(nx_gfx_test_shaders "${NX_GFX_TEST_SHADERS}" ""
         "${CMAKE_CURRENT_SOURCE_DIR}/shaders/ray_scene_software.slang"
         "${CMAKE_CURRENT_SOURCE_DIR}/shaders/ray_trace.slang"
         "${CMAKE_CURRENT_SOURCE_DIR}/shaders/texture_parts.slang")
-# As a platform whose compiler hoists loads builds it.
-set(NX_GFX_SHADER_DEFINES -DNX_HOISTED_LOADS=1)
+# As a platform that needs a shader workaround builds them.
+set(NX_GFX_SHADER_DEFINES -DNX_HOISTED_LOADS=1 -DNX_SPILLED_STACK=1)
 nx_gfx_compile_slang(nx_gfx_hoisted_test_shaders "${NX_GFX_TEST_SHADERS}" ""
-        "${CMAKE_CURRENT_SOURCE_DIR}/shaders/guarded_load.slang")
+        "${CMAKE_CURRENT_SOURCE_DIR}/shaders/guarded_load.slang"
+        "${CMAKE_CURRENT_SOURCE_DIR}/shaders/stack_reserve.slang")
 unset(NX_GFX_SHADER_DEFINES)
 foreach (_target nx_gfx_test_shaders nx_gfx_hoisted_test_shaders)
     if (TARGET ${_target})

@@ -221,6 +221,12 @@ draw's own count. Mali shades a few vertices past a draw's last: their
 triangles are never drawn, but the index they read is whatever follows the
 draw's, and loading the vertex it names can lose the device.
 
+A large fragment shader calls `nx_reserve_stack` and discards where it is
+false, which never happens. Mali's driver gives a shader that runs out of
+registers less stack than it spills: threads overwrite each other's values,
+and an address or index made from one can lose the device. The call makes the
+driver count a kilobyte more, on Android only (`NX_SPILLED_STACK`).
+
 Compile with `nx_gfx_compile_slang` (`cmake/NxGfxShaders.cmake`) or its
 flags. A shader needing more than SPIR-V 1.3 (mesh shaders and ray queries
 need 1.4) is loaded only where the device has it.

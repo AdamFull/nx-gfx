@@ -165,10 +165,12 @@ set(NX_GFX_SHADER_INCLUDE_DIRS
         "${NX_GFX_ROOT}/include"
         CACHE INTERNAL "The shader library's Slang modules and shared headers")
 
-# Mali compilers hoist a load above the check that guards it.
+# Mali compilers hoist a load above the check that guards it, and Mali's
+# driver gives a large shader less stack than it spills.
 set(_nx_gfx_shader_defines "")
 if (ANDROID)
-    list(APPEND _nx_gfx_shader_defines -DNX_HOISTED_LOADS=1)
+    list(APPEND _nx_gfx_shader_defines
+            -DNX_HOISTED_LOADS=1 -DNX_SPILLED_STACK=1)
 endif ()
 set(NX_GFX_SHADER_DEFINES ${_nx_gfx_shader_defines}
         CACHE INTERNAL "What the platform's shaders and their modules are compiled with")

@@ -105,4 +105,78 @@ TEST_CASE(
   gfx::destroy_shader(device, shader);
 }
 
+TEST_CASE("shader stack: a reservation holds on every thread and is not "
+          "compiled away") {
+  TestDevice fixture;
+  if (!fixture.ready)
+    SKIP_NO_DEVICE();
+  gfx::device &device = fixture.device;
+
+  const nx::string base = nx::string(NX_GFX_TEST_SHADER_DIR) + "/stack_reserve";
+  auto code = nx::fs::file_read(nx::fs::path_view(base + ".spv"));
+  auto refl = nx::fs::file_read_text(nx::fs::path_view(base + ".refl.json"));
+  if (!code.has_value() || !refl.has_value())
+    SKIP_UNBUILT("test shaders are not built in this configuration");
+
+  constexpr u32 OP_TYPE_ARRAY = 28;
+  constexpr usize HEADER_WORDS = 5;
+  nx::vector<u32> words(code->size() / sizeof(u32));
+  std::memcpy(words.data(), code->data(), words.size() * sizeof(u32));
+  u32 arrays = 0;
+  for (usize at = HEADER_WORDS; at < words.size();) {
+    arrays += (words[at] & 0xFFFFu) == OP_TYPE_ARRAY ? 1u : 0u;
+    const u32 length = words[at] >> 16;
+    REQUIRE(length > 0u);
+    at += length;
+  }
+  CHECK(arrays == 1u);
+
+  const gfx::shader_handle shader =
+      nx::gfx::test::create_shader(device,
+                                   {.name = "stack reserve",
+                                    .code = code->data(),
+                                    .code_size = code->size()},
+                                   refl->view());
+  REQUIRE(shader.valid());
+  const gfx::pipeline_handle reserve = nx::gfx::test::compile_pipeline(
+      device,
+      gfx::compute_pipeline_desc{
+          .name = "reserve_main",
+          .compute = {.shader = shader, .entry_point = "reserve_main"}});
+  REQUIRE(reserve.valid());
+  constexpr u32 THREADS = 1024;
+  const gfx::buffer_handle data =
+      gfx::create_buffer(device, {
+                                     .name = "stack reserve words",
+                                     .size = THREADS * sizeof(u32),
+                                     .usage = gfx::buffer_usage::Storage |
+                                              gfx::buffer_usage::DeviceAddress,
+                                     .memory = gfx::memory_usage::Readback,
+                                     .persistently_mapped = true,
+                                 });
+  REQUIRE(data.valid());
+  std::memset(gfx::buffer_mapped(device, data), 0, THREADS * sizeof(u32));
+
+  const u64 to = gfx::buffer_address(device, data);
+  gfx::command_list *cmd = nullptr;
+  REQUIRE(((cmd = gfx::begin_headless_frame(device)) != nullptr));
+  gfx::bind_pipeline(*cmd, reserve);
+  gfx::push_constants(*cmd, &to, sizeof(to));
+  gfx::dispatch(*cmd, THREADS / 64);
+  REQUIRE(gfx::end_headless_frame(device));
+  gfx::wait_idle(device);
+
+  nx::vector<u32> got(THREADS);
+  std::memcpy(got.data(), gfx::buffer_mapped(device, data),
+              THREADS * sizeof(u32));
+  u32 held = 0;
+  for (const u32 word : got)
+    held += word == 1u ? 1u : 0u;
+  CHECK(held == THREADS);
+
+  gfx::destroy_buffer(device, data);
+  gfx::destroy_pipeline(device, reserve);
+  gfx::destroy_shader(device, shader);
+}
+
 #endif
