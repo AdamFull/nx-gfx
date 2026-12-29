@@ -232,7 +232,10 @@ A large fragment shader calls `nx_reserve_stack` and discards where it is
 false, which never happens. Mali's driver gives a shader that runs out of
 registers less stack than it spills: threads overwrite each other's values,
 and an address or index made from one can lose the device. The call makes the
-driver count a kilobyte more, on Android only (`NX_SPILLED_STACK`).
+driver count a kilobyte more, on Android only (`NX_SPILLED_STACK`). Make it at
+the top of the entry point: further down, it lost the device again. Leave it
+out of a small shader: drawn in the same pass as a large one with the same
+reserve, it loses the device too.
 
 Compile with `nx_gfx_compile_slang` (`cmake/NxGfxShaders.cmake`) or its
 flags. A shader needing more than SPIR-V 1.3 (mesh shaders and ray queries
