@@ -839,7 +839,12 @@ gfx::acquire_result VulkanDevice::acquire(const gfx::swapchain_handle handle) {
                                         semaphore, VK_NULL_HANDLE,
                                         &sc->image_index);
     };
+    // Android's loader logs a warning for every acquire that times out.
+#if defined(VK_USE_PLATFORM_ANDROID_KHR)
+    acquired = VK_NOT_READY;
+#else
     acquired = acquire_image(0);
+#endif
     if (acquired == VK_NOT_READY || acquired == VK_TIMEOUT)
       nx::fiber::run_blocking([&] { acquired = acquire_image(UINT64_MAX); });
   }
