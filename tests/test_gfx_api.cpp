@@ -570,6 +570,54 @@ TEST_CASE("gfx: an upload into a buffer a frame still reads waits for that "
   gfx::destroy_buffer(dev, source);
 }
 
+TEST_CASE("gfx: an upload made while a frame records keeps its bytes until "
+          "the next frame copies them") {
+  Device fixture;
+  if (fixture.dev == nullptr)
+    SKIP_NO_DEVICE();
+  gfx::device &dev = *fixture.dev;
+
+  // One that stays on the staging ring, and one past half of it, which takes
+  // staging of its own.
+  const u64 ring = gfx::upload_stats(dev).ring_capacity;
+  for (const u64 bytes : {ring * 3 / 8, ring / 2 + 65536}) {
+    const std::vector<u8> before = pattern(bytes, 11);
+    const std::vector<u8> wanted = pattern(bytes, 7);
+    const std::vector<u8> other = pattern(bytes, 201);
+    const gfx::buffer_handle target = source_buffer(dev, before);
+    REQUIRE(target.valid());
+
+    REQUIRE(gfx::begin_headless_frame(dev) != nullptr);
+    CHECK(
+        gfx::upload_buffer(dev, target, 0, wanted, gfx::resource_state::CopySrc)
+            .ok());
+    REQUIRE(gfx::end_headless_frame(dev));
+
+    // The frame is done, and what it left to the next one is not copied yet.
+    std::vector<gfx::buffer_handle> others;
+    const auto upload_other = [&] {
+      others.push_back(source_buffer(dev, other));
+      REQUIRE(others.back().valid());
+    };
+    for (u32 i = 0; i < 3; ++i)
+      upload_other();
+    REQUIRE(gfx::begin_headless_frame(dev) != nullptr);
+    upload_other();
+    REQUIRE(gfx::end_headless_frame(dev));
+
+    const gfx::readback_result read = gfx::read_buffer(dev, target, 0, bytes);
+    gfx::wait_upload(dev, read.ticket);
+    REQUIRE(read.size == bytes);
+    CHECK(std::memcmp(read.data, wanted.data(), bytes) == 0);
+    for (const gfx::buffer_handle buffer : others)
+      gfx::destroy_buffer(dev, buffer);
+    gfx::destroy_buffer(dev, target);
+  }
+  // Nothing is left holding the ring.
+  gfx::wait_idle(dev);
+  CHECK(gfx::upload_ready(dev, ring * 3 / 8));
+}
+
 TEST_CASE("gfx: a headless frame's list copies one buffer into another") {
   Device fixture;
   if (fixture.dev == nullptr)
@@ -605,13 +653,14 @@ TEST_CASE("gfx: a barrier naming every mip advances the texture's state, one "
     SKIP_NO_DEVICE();
   gfx::device &dev = *fixture.dev;
 
-  const gfx::texture_handle texture = gfx::create_texture(
-      dev, {.name = "tracked mips",
-            .format = gfx::format::RGBA8_UNORM,
-            .width = 8,
-            .height = 8,
-            .mip_levels = 3,
-            .usage = gfx::texture_usage::Sampled | gfx::texture_usage::CopyDst});
+  const gfx::texture_handle texture =
+      gfx::create_texture(dev, {.name = "tracked mips",
+                                .format = gfx::format::RGBA8_UNORM,
+                                .width = 8,
+                                .height = 8,
+                                .mip_levels = 3,
+                                .usage = gfx::texture_usage::Sampled |
+                                         gfx::texture_usage::CopyDst});
   REQUIRE(texture.valid());
 
   gfx::command_list *cmd = gfx::begin_headless_frame(dev);

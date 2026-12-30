@@ -1349,32 +1349,24 @@ void VulkanUploader::record_releases() {
 }
 
 void VulkanUploader::hold_for_next_frame(Chunk *const dedicated) noexcept {
-  // A lower bound - the frame that gets it is not known until
-  // replay_graphics_copies() - but enough to stop the ring reclaiming the
-  // bytes off the copy timeline alone.
-  const u64 hold = m_device->m_timeline_value + 1;
-  if (hold > m_graphics_hold)
-    m_graphics_hold = hold;
+  m_graphics_hold = HELD_UNTIL_REPLAY;
   if (dedicated != nullptr)
-    dedicated->gfx_value = hold;
+    dedicated->gfx_value = HELD_UNTIL_REPLAY;
 }
 
 void VulkanUploader::replay_graphics_copies(const VkCommandBuffer cmd) {
-  if (m_graphics_copies.empty() && m_graphics_buffer_writes.empty())
+  // Also once every destination is gone: their staging is held all the same.
+  if (m_graphics_copies.empty() && m_graphics_buffer_writes.empty() &&
+      m_graphics_hold == 0)
     return;
 
-  // Raise the hold to the frame about to be recorded and carry it to everything
-  // already stamped with the guess, or the ring could hand those bytes out
-  // before this frame has read them.
   const u64 hold = m_device->m_timeline_value + 1;
-  if (hold > m_graphics_hold)
-    m_graphics_hold = hold;
   for (Marker &marker : m_markers)
-    if (marker.gfx_value != 0 && marker.gfx_value < m_graphics_hold)
-      marker.gfx_value = m_graphics_hold;
+    if (marker.gfx_value == HELD_UNTIL_REPLAY)
+      marker.gfx_value = hold;
   for (Chunk &chunk : m_chunks)
-    if (chunk.gfx_value != 0 && chunk.gfx_value < m_graphics_hold)
-      chunk.gfx_value = m_graphics_hold;
+    if (chunk.gfx_value == HELD_UNTIL_REPLAY)
+      chunk.gfx_value = hold;
 
   // One transition per image, not per record: the first barrier moves it out
   // of its shader-read layout, so a second claiming the same oldLayout would
@@ -1433,9 +1425,9 @@ void VulkanUploader::replay_graphics_copies(const VkCommandBuffer cmd) {
   replay_buffer_writes(cmd);
 
   if (m_markers.empty() || m_markers.back().head != m_ring_head)
-    m_markers.push_back({m_ring_head, m_value, m_graphics_hold});
-  else if (m_graphics_hold > m_markers.back().gfx_value)
-    m_markers.back().gfx_value = m_graphics_hold;
+    m_markers.push_back({m_ring_head, m_value, hold});
+  else
+    m_markers.back().gfx_value = nx::max(m_markers.back().gfx_value, hold);
 
   m_graphics_copies.clear();
   m_graphics_buffer_writes.clear();
@@ -1524,7 +1516,7 @@ u64 VulkanUploader::record_acquires(const VkCommandBuffer graphics_cmd) {
   record_releases();
   flush_locked();
   if (m_pending_wait == 0 && m_graphics_copies.empty() &&
-      m_graphics_buffer_writes.empty())
+      m_graphics_buffer_writes.empty() && m_graphics_hold == 0)
     return 0;
 
   nx::small_vector<VkImageMemoryBarrier2, 32> images;

@@ -275,9 +275,12 @@ private:
   nx::small_vector<GraphicsCopy, 8> m_graphics_copies;
   nx::small_vector<GraphicsBufferWrite, 8> m_graphics_buffer_writes;
   u64 m_pending_wait = 0;
-  /// Device-timeline value the frame that will replay m_graphics_copies is
-  /// going to signal. Every ring marker pushed while copies are pending carries
-  /// it, so the tail cannot walk over bytes that frame has yet to read.
+  /// The device-timeline value of staging whose copy waits for a replay: no
+  /// frame signals it, as which one replays the copy is not known until it
+  /// opens - the one being recorded can end first.
+  static constexpr u64 HELD_UNTIL_REPLAY = ~u64{0};
+  /// HELD_UNTIL_REPLAY while copies are pending, else 0: what a ring marker
+  /// pushed now carries, so the tail cannot walk over bytes yet to be read.
   u64 m_graphics_hold = 0;
 };
 
