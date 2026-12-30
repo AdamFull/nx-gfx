@@ -5,7 +5,7 @@
 
 #include "nx/gfx/shaders/interop.h"
 
-struct GfxInteropProbe {
+struct GfxInteropProbe NX_PLAIN {
   NxPtr<uint> words;
   NxTexture2D<float4> texture;
   NxRWTexture2D<float4> storage;
@@ -17,6 +17,6 @@ struct GfxInteropProbe {
   float4 vec4;
   uint4 uvec4;
   int4 ivec4;
-  float4x4 matrix;
+  NxFloat4x4 matrix;
 };
 NX_SHARED_SIZE(GfxInteropProbe, 160);

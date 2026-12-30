@@ -13,7 +13,45 @@ public uint64_t stride_of<T>()
     return (size + align - 1) & ~(align - 1);
 }
 
-F load_raw<F>(uint64_t address)
+/// A type with no matrix in it, at any depth: bit_cast then reads it as stored.
+/// slangc's bit_cast transposes a matrix (2026.8), and reinterpret, which does
+/// not, goes through a copy that is much of a program's code.
+public interface NxPlain {}
+public extension uint : NxPlain {}
+public extension int : NxPlain {}
+public extension float : NxPlain {}
+public extension uint2 : NxPlain {}
+public extension uint4 : NxPlain {}
+public extension int4 : NxPlain {}
+public extension float2 : NxPlain {}
+public extension float4 : NxPlain {}
+
+/// A float4x4 in memory, for an NxPlain struct; C++'s float4x4.
+public struct NxFloat4x4 : NxPlain
+{
+    public float4 columns[4];
+
+    public float4x4 matrix() { return transpose(float4x4(columns[0], columns[1], columns[2], columns[3])); }
+
+    /// Row @p row, as a float4x4's subscript gives.
+    public __subscript(int row) -> float4
+    {
+        get { return float4(columns[0][row], columns[1][row], columns[2][row], columns[3][row]); }
+    }
+}
+
+public extension float4x4
+{
+    __implicit_conversion(100)
+    public __init(NxFloat4x4 stored) { this = stored.matrix(); }
+}
+
+public float4 mul(NxFloat4x4 a, float4 b) { return mul(a.matrix(), b); }
+public float4 mul(float4 a, NxFloat4x4 b) { return mul(a, b.matrix()); }
+public float4x4 mul(NxFloat4x4 a, float4x4 b) { return mul(a.matrix(), b); }
+public float4x4 mul(float4x4 a, NxFloat4x4 b) { return mul(a, b.matrix()); }
+
+F load_raw<F>(uint64_t address) where optional F : NxPlain
 {
     // Mali/Intel Vulkan crash pipeline compilation on an access chain that
     // yields a physical pointer-to-struct; copying as uint words never forms
@@ -35,16 +73,22 @@ F load_raw<F>(uint64_t address)
     uint* scalars = (uint*)address;
     [ForceUnroll] for (uint w = vector_words; w < word_count; ++w)
         words[w] = nx_load_word(scalars + w);
+    if (F is NxPlain)
+        return bit_cast<F>(words);
     return reinterpret<F>(words);
 }
 
-void store_raw<F>(uint64_t address, in F value)
+void store_raw<F>(uint64_t address, in F value) where optional F : NxPlain
 {
     static_assert(sizeof(F) % sizeof(uint) == 0, "type must be 32-bit-addressable");
     static const uint word_count = sizeof(F) / sizeof(uint);
     static const uint vector_count = word_count / 4u;
     static const uint vector_words = vector_count * 4u;
-    uint words[word_count] = reinterpret<uint[word_count]>(value);
+    uint words[word_count];
+    if (F is NxPlain)
+        words = bit_cast<uint[word_count]>(value);
+    else
+        words = reinterpret<uint[word_count]>(value);
     uint4* vectors = (uint4*)address;
     [ForceUnroll] for (uint v = 0; v < vector_count; ++v) {
         const uint w = v * 4u;
@@ -57,7 +101,7 @@ void store_raw<F>(uint64_t address, in F value)
     return;
 }
 
-public struct NxPtr<T>
+public struct NxPtr<T> where optional T : NxPlain
 {
     public uint64_t value;
 
@@ -77,11 +121,11 @@ public struct NxPtr<T>
         [nonmutating] set { store(index, newValue); }
     }
 
-    public F get_field<F>(uint index, uint field_offset)
+    public F get_field<F>(uint index, uint field_offset) where optional F : NxPlain
     {
         return load_raw<F>(nx_readable(value, uint64_t(index) * stride_of<T>() + uint64_t(field_offset)));
     }
-    public void set_field<F>(uint index, uint field_offset, in F fieldValue) { store_raw<F>(field_address(index, field_offset), fieldValue); }
+    public void set_field<F>(uint index, uint field_offset, in F fieldValue) where optional F : NxPlain { store_raw<F>(field_address(index, field_offset), fieldValue); }
 }
 
 public NxPtr<T> operator+<T>(NxPtr<T> a, uint n)

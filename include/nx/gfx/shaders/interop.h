@@ -13,6 +13,10 @@
 // module includes them for C++ only and its shader imports the module that
 // has them, since a second copy of a struct makes every use of it ambiguous.
 //
+// A struct marked NX_PLAIN after its name loads through NxPtr with far less
+// code, but must hold no Slang matrix, whose elements would come out
+// transposed: its matrices are NxFloat4x4, which shaders use as a float4x4.
+//
 // A shared struct has the same offsets in C++, in Slang's natural layout
 // (what NxPtr loads through) and in std430 (push constants): fields are 4, 8
 // or 16 byte types placed where all three agree.
@@ -53,6 +57,8 @@ struct float4x4 {
   float4 columns[4];
 };
 #endif
+
+using NxFloat4x4 = float4x4;
 
 static_assert(sizeof(float2) == 8 && sizeof(int2) == 8 && sizeof(uint2) == 8 &&
                   sizeof(float4) == 16 && sizeof(int4) == 16 &&

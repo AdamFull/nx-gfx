@@ -12,7 +12,7 @@
 // mask (the top 8; a ray skips an instance whose mask shares no bit with its
 // own), 24 bits left zero and its NX_RAY_INSTANCE_ flags in the top 8, and
 // the address of its bottom level. Laid out as Vulkan's instance record.
-struct NxRayInstance {
+struct NxRayInstance NX_PLAIN {
   float4 row0;
   float4 row1;
   float4 row2;

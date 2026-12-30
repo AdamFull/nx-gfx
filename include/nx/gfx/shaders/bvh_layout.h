@@ -42,7 +42,7 @@ NX_CONST(uint, NX_BVH_TRIANGLE_OPAQUE, 0x1u);
 // header directly, and the bounds start at the first such past the levels. The
 // primitives are triangles (NxBvhTriangle) or, in a top level, instances
 // (NxBvhInstance). The bounds are those of the whole level, the root's.
-struct NxBvhHeader {
+struct NxBvhHeader NX_PLAIN {
   uint magic;
   uint version;
   uint node_count;
@@ -68,7 +68,7 @@ NX_SHARED_SIZE(NxBvhHeader, 64);
 // lo_* and hi_* a byte of each child's box per axis, child 0 lowest. A child
 // word is a node index, always past this node's, or NX_BVH_LEAF with the
 // first triangle and the count less one. `parent` is NX_BVH_NONE at the root.
-struct NxBvhNode {
+struct NxBvhNode NX_PLAIN {
   float origin_x;
   float origin_y;
   float origin_z;
@@ -87,7 +87,7 @@ NX_SHARED_SIZE(NxBvhNode, 64);
 
 // A triangle's corners. v0.w is its index within its geometry, v1.w its
 // geometry, v2.w its NX_BVH_TRIANGLE_ flags, each a uint's bits.
-struct NxBvhTriangle {
+struct NxBvhTriangle NX_PLAIN {
   float4 v0;
   float4 v1;
   float4 v2;
@@ -99,7 +99,7 @@ NX_SHARED_SIZE(NxBvhTriangle, 48);
 // level (a block's address on the GPU, whatever its caller names it by on the
 // CPU), its custom index and mask as NxRayInstance holds them, and its
 // NX_RAY_INSTANCE_ flags in the top byte over its place in the input.
-struct NxBvhInstance {
+struct NxBvhInstance NX_PLAIN {
   float4 row0;
   float4 row1;
   float4 row2;
@@ -111,14 +111,14 @@ NX_SHARED_SIZE(NxBvhInstance, 64);
 
 // Where a refit reads one geometry's moved corners (nxg_bvh): its positions,
 // three floats a vertex, and the indices it was built with, three a triangle.
-struct NxBvhRefitGeometry {
+struct NxBvhRefitGeometry NX_PLAIN {
   uint64_t positions;
   uint64_t indices;
 };
 NX_SHARED_SIZE(NxBvhRefitGeometry, 16);
 
 // Padded to 32 bytes, so each lies on 16 as the loads that read it need.
-struct NxBvhBounds {
+struct NxBvhBounds NX_PLAIN {
   float lo_x;
   float lo_y;
   float lo_z;
@@ -134,7 +134,7 @@ NX_SHARED_SIZE(NxBvhBounds, 32);
 // bvh_instance): its record as hardware takes it, the bottom level named as
 // the top level will name it, and that bottom level's bounds in its own space
 // (its NxBvhHeader's).
-struct NxBvhTopInput {
+struct NxBvhTopInput NX_PLAIN {
   NxRayInstance instance;
   NxBvhBounds bounds;
 };
@@ -150,7 +150,7 @@ NX_SHARED_SIZE(NxBvhTopInput, 96);
 // each node's parent; each internal node's children and the 4-wide node it
 // is, NX_BVH_NONE for none (uint4); a few words of state (the centres'
 // bounds, the 4-wide nodes made); and the block, `capacity` nodes.
-struct NxBvhTopBuild {
+struct NxBvhTopBuild NX_PLAIN {
   uint64_t inputs;
   uint64_t records;
   uint64_t keys;

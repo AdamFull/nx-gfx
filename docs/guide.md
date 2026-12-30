@@ -201,6 +201,15 @@ C++'s `float4` and the rest are plain structs unless
 every target linking `nx::gfx_formats`, so every translation unit agrees.
 
 `NxPtr<T>` is a device address, read and written with `load` and `store`.
+Mark a struct they move with `NX_PLAIN` after its name (`struct GpuMesh
+NX_PLAIN {`; in Slang alone, `: NxPlain`). slangc then builds it straight from
+its words, where an unmarked one goes through `reinterpret`, a copy that can be
+half of a small program's code and a quarter of its compile time. A marked
+struct must hold no Slang matrix at any depth, since slangc's `bit_cast`
+transposes one: its matrices are `NxFloat4x4`, `float4x4` in C++, which a
+shader multiplies, indexes and converts as it would a `float4x4`. `gfx
+interop:` checks the layout, and "a matrix loads and stores as C++ wrote it"
+the values; run it after a slangc update.
 Atomics: `atomic_add` on `NxPtr<uint>` and `NxPtr<int>`; `atomic_min`,
 `atomic_max` and `atomic_compare_exchange` on `NxPtr<uint>`; `atomic_max` on
 `NxPtr<uint64_t>` where `device_caps::buffer_int64_atomics`. A load through a
