@@ -408,6 +408,11 @@ image starts undrawn. Without holds a replacement swaps at once. Either way
 the swap waits only for frames already submitted, which may still sample the
 slot, and a base-mip change queued for either texture stays with its image.
 
+A frame frees what is due oldest first and, on Vulkan, for at most two
+milliseconds; what is left waits for the next frames, so a scene's worth of
+textures let go at once does not stall one. `wait_idle` and destroying the
+device free the rest.
+
 ## Uploads
 
 `upload_texture`, `upload_buffer` and `clear_buffer` go through the device's

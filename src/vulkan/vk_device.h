@@ -30,6 +30,7 @@
 #include "src/vulkan/vk_composition_win32.h"
 #endif
 
+#include <chrono>
 #include <span>
 
 namespace nx::gfx::detail {
@@ -946,7 +947,11 @@ private:
   bool create_texture_views(VulkanTexture &texture, nx::string_view name);
   void destroy_backbuffer_views(VulkanSwapchain &sc) noexcept;
   void set_object_name(u64 object, VkObjectType type, nx::string_view name);
-  void collect_garbage(u64 completed_timeline_value) noexcept;
+  /// Frees what is due, oldest first, until @p budget is spent; the rest stays
+  /// due.
+  void collect_garbage(u64 completed_timeline_value,
+                       std::chrono::nanoseconds budget =
+                           std::chrono::nanoseconds::max()) noexcept;
   [[nodiscard]] VkCommandBuffer next_command_buffer(CommandSlot &slot);
   [[nodiscard]] VkCommandBuffer open_frame_slot(FrameContext &frame);
   [[nodiscard]] bool

@@ -2115,7 +2115,8 @@ void VulkanDevice::collect_frame_waits(
 }
 
 void VulkanDevice::collect_garbage(
-    const u64 completed_timeline_value) noexcept {
+    const u64 completed_timeline_value,
+    const std::chrono::nanoseconds budget) noexcept {
   const nx::scoped_lock<nx::mutex> held(m_garbage_lock);
   collect_frame_waits(completed_timeline_value);
   for (usize i = 0; i < m_pending_texture_views.size();) {
@@ -2140,10 +2141,16 @@ void VulkanDevice::collect_garbage(
                                   nx::cast<isize>(i));
   }
 
-  for (usize i = m_pending_deletes.size(); i > 0; --i) {
-    PendingDelete &pending = m_pending_deletes[i - 1];
-    if (pending.hold != 0 || pending.timeline_value > completed_timeline_value)
+  const auto started = std::chrono::steady_clock::now();
+  usize kept = 0;
+  bool spent = false;
+  for (usize i = 0; i < m_pending_deletes.size(); ++i) {
+    const PendingDelete pending = m_pending_deletes[i];
+    if (spent || pending.hold != 0 ||
+        pending.timeline_value > completed_timeline_value) {
+      m_pending_deletes[kept++] = pending;
       continue;
+    }
 
     if (VulkanTexture *texture = m_textures.try_get(pending.texture)) {
       VmaAllocationInfo info{};
@@ -2188,15 +2195,15 @@ void VulkanDevice::collect_garbage(
       m_query_pools.erase(pending.query_pool);
     }
     if (VulkanHeap *heap = m_heaps.try_get(pending.heap)) {
-      m_ledger.destroyed(gfx::gpu_resource_kind::MemoryHeap,
-                         pending.heap.raw(), heap->size, {});
+      m_ledger.destroyed(gfx::gpu_resource_kind::MemoryHeap, pending.heap.raw(),
+                         heap->size, {});
       if (heap->allocation != VK_NULL_HANDLE)
         vmaFreeMemory(m_allocator, heap->allocation);
       m_heaps.erase(pending.heap);
     }
-
-    m_pending_deletes.erase(m_pending_deletes.begin() + nx::cast<isize>(i - 1));
+    spent = std::chrono::steady_clock::now() - started > budget;
   }
+  m_pending_deletes.resize(kept);
 }
 
 gfx::native_device VulkanDevice::native() const noexcept {

@@ -5,6 +5,7 @@
 
 #include "core/foundation/diagnostics/diagnostic.h"
 #include "core/foundation/diagnostics/log.h"
+#include "core/foundation/diagnostics/profiler.h"
 
 #include <cstring>
 
@@ -198,6 +199,7 @@ to_image_create_info(const gfx::texture_desc &desc) noexcept {
 
 gfx::texture_handle
 VulkanDevice::create_texture(const gfx::texture_desc &desc) {
+  NX_PROFILE_ZONE("vk::create_texture");
   if (desc.format == gfx::format::Unknown || desc.width == 0 ||
       desc.height == 0) {
     nx::loge(nx::log::rhi, "create_texture('{}'): invalid format or extent",
@@ -353,6 +355,7 @@ VulkanDevice::texture_requirements(const gfx::texture_desc &desc) const {
 }
 
 gfx::heap_handle VulkanDevice::create_heap(const gfx::heap_desc &desc) {
+  NX_PROFILE_ZONE("vk::create_heap");
   if (desc.size == 0) {
     nx::loge(nx::log::rhi, "create_heap('{}'): zero size", desc.name);
     return {};
@@ -411,6 +414,7 @@ gfx::texture_handle
 VulkanDevice::create_texture_in_heap(const gfx::texture_desc &desc,
                                      const gfx::heap_handle heap_handle,
                                      const u64 offset) {
+  NX_PROFILE_ZONE("vk::create_texture_in_heap");
   const VulkanHeap *heap = m_heaps.try_get(heap_handle);
   if (heap == nullptr || desc.format == gfx::format::Unknown ||
       desc.width == 0 || desc.height == 0) {

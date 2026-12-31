@@ -10,6 +10,8 @@
 namespace nx::gfx::detail {
 namespace {
 
+constexpr std::chrono::milliseconds FRAME_GARBAGE_BUDGET{2};
+
 [[nodiscard]] bool surface_resized(const VolkInstanceTable &vki,
                                    VkPhysicalDevice physical,
                                    VkSurfaceKHR surface,
@@ -771,7 +773,10 @@ bool VulkanDevice::open_frame(VulkanCommandContext &out_context) {
                                     m_device, m_timeline, &completed)) !=
       VK_SUCCESS)
     return false;
-  collect_garbage(completed);
+  {
+    NX_PROFILE_ZONE("vk::collect_garbage");
+    collect_garbage(completed, FRAME_GARBAGE_BUDGET);
+  }
   m_uploader.reclaim();
   // A new frame index fetches the driver's budget (memory_stats).
   vmaSetCurrentFrameIndex(m_allocator, ++m_allocator_frame);
