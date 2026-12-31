@@ -293,6 +293,15 @@ writes; a consumer may cook it to a binary form so its runtime parses no JSON.
 
 ## Pipelines
 
+A shader can test the 32 bits of `nx_features` (`nx_has_feature`, in
+`nxg_core`), a specialization constant that a pipeline sets by each stage's
+`shader_entry::features`. The driver knows it when it compiles, so a pipeline
+with a bit clear has none of the code, registers or spills behind that test,
+from the same cooked shader; all ones, the default, is the shader as written.
+What the bits mean is the shader's own. Specialise what a whole draw or
+dispatch goes without, and only where a run-time test costs: each value used
+is another pipeline to compile.
+
 A pipeline is made in three steps, so a host without `nx::thread_pool` can
 still compile off-thread. `prepare_pipeline` copies a description, on the
 owner thread, into a `pipeline_job` (invalid when refused).

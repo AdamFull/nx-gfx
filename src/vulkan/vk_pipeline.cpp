@@ -1,6 +1,8 @@
 
 #include "src/vulkan/vk_device.h"
 
+#include "nx/gfx/shaders/core_layout.h"
+
 #include "core/foundation/diagnostics/log.h"
 #include "core/foundation/platform/filesystem.h"
 #include "src/pipeline_cache.h"
@@ -21,6 +23,8 @@ struct VulkanGraphicsPipelineCompileJob {
   VkShaderStageFlagBits primitive_stage = VK_SHADER_STAGE_VERTEX_BIT;
   nx::string primitive_entry;
   nx::string fragment_entry;
+  u32 primitive_features = ~0u;
+  u32 fragment_features = ~0u;
   VkShaderModule primitive = VK_NULL_HANDLE;
   VkShaderModule fragment = VK_NULL_HANDLE;
   gfx::format color_formats[MAX_COLOR_ATTACHMENTS] = {};
@@ -41,6 +45,7 @@ struct VulkanGraphicsPipelineCompileJob {
 struct VulkanComputePipelineCompileJob {
   nx::string name;
   nx::string entry;
+  u32 features = ~0u;
   VkShaderModule shader = VK_NULL_HANDLE;
   bool reads_constants = false;
 };
@@ -367,6 +372,28 @@ find_entry(const VulkanShader &shader, const nx::string_view name) noexcept {
   return entry != nullptr && entry->reads_constants;
 }
 
+/// Sets @p stage's features constant to @p features, which must outlive the
+/// compile; a shader keeps its default for all ones.
+class FeaturesConstant {
+public:
+  FeaturesConstant(const u32 &features,
+                   VkPipelineShaderStageCreateInfo &stage) noexcept
+      : m_info{.mapEntryCount = 1,
+               .pMapEntries = &m_entry,
+               .dataSize = sizeof(features),
+               .pData = &features} {
+    if (features != ~0u)
+      stage.pSpecializationInfo = &m_info;
+  }
+  FeaturesConstant(const FeaturesConstant &) = delete;
+  FeaturesConstant &operator=(const FeaturesConstant &) = delete;
+
+private:
+  VkSpecializationMapEntry m_entry{
+      .constantID = NX_FEATURES_CONSTANT, .offset = 0, .size = sizeof(u32)};
+  VkSpecializationInfo m_info;
+};
+
 } // namespace
 
 gfx::shader_handle VulkanDevice::create_shader(const gfx::shader_desc &desc) {
@@ -492,6 +519,8 @@ bool VulkanDevice::prepare_graphics_pipeline(
       mesh ? VK_SHADER_STAGE_MESH_BIT_EXT : VK_SHADER_STAGE_VERTEX_BIT;
   job.primitive_entry = nx::string(primitive.entry_point);
   job.fragment_entry = nx::string(desc.fragment.entry_point);
+  job.primitive_features = primitive.features;
+  job.fragment_features = desc.fragment.features;
   job.primitive = ps->module;
   job.fragment = fs != nullptr ? fs->module : VK_NULL_HANDLE;
   job.reads_constants = reads_constants(ps, primitive.entry_point) ||
@@ -533,6 +562,8 @@ VulkanCompiledPipeline VulkanDevice::compile_graphics_pipeline(
     stages[1].pName = job.fragment_entry.c_str();
     stage_count = 2;
   }
+  const FeaturesConstant primitive_features(job.primitive_features, stages[0]);
+  const FeaturesConstant fragment_features(job.fragment_features, stages[1]);
 
   VkPipelineVertexInputStateCreateInfo vertex_input{
       VK_STRUCTURE_TYPE_PIPELINE_VERTEX_INPUT_STATE_CREATE_INFO};
@@ -725,6 +756,7 @@ bool VulkanDevice::prepare_compute_pipeline(
   VulkanComputePipelineCompileJob job;
   job.name = nx::string(desc.name);
   job.entry = nx::string(desc.compute.entry_point);
+  job.features = desc.compute.features;
   job.shader = cs->module;
   job.reads_constants = reads_constants(cs, desc.compute.entry_point);
   out = std::move(job);
@@ -742,6 +774,7 @@ VulkanCompiledPipeline VulkanDevice::compile_compute_pipeline(
   info.stage.stage = VK_SHADER_STAGE_COMPUTE_BIT;
   info.stage.module = job.shader;
   info.stage.pName = job.entry.c_str();
+  const FeaturesConstant features(job.features, info.stage);
   info.layout = m_pipeline_layout;
   const VkShaderDescriptorSetAndBindingMappingInfoEXT mappings =
       heap_mappings();

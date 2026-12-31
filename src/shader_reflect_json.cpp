@@ -49,7 +49,7 @@ void read_fields(const nx::json::value &element_type, reflect_block &out) {
     });
   }
 }
-}
+} // namespace
 
 bool reflect_from_json(const nx::string_view text, shader_reflection &out) {
   out.blocks.clear();
@@ -69,10 +69,14 @@ bool reflect_from_json(const nx::string_view text, shader_reflection &out) {
       const nx::string_view name =
           nx::json::string_or(param, "name", "parameter");
       const nx::json::value &binding = param["binding"];
+      const nx::string_view kind = nx::json::string_or(binding, "kind", {});
+      // A pipeline sets it, nothing binds it.
+      if (kind == "specializationConstant")
+        continue;
 
       reflect_block block;
       block.name = nx::id_string(name);
-      block.kind = to_kind(nx::json::string_or(binding, "kind", {}), name);
+      block.kind = to_kind(kind, name);
       block.binding = nx::json::u32_or(binding, "index", 0);
       block.set = nx::json::u32_or(binding, "space", 0);
 

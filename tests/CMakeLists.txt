@@ -10,6 +10,7 @@ add_executable(nx_gfx_tests
         test_constants.cpp
         test_depth_stencil.cpp
         test_driver_shim.cpp
+        test_features.cpp
         test_frame_wait.cpp
         test_gfx_api.cpp
         test_gfx_interop_layout.cpp
@@ -37,6 +38,7 @@ nx_gfx_compile_slang(nx_gfx_test_shaders "${NX_GFX_TEST_SHADERS}" ""
         "${CMAKE_CURRENT_SOURCE_DIR}/shaders/bvh_refit.slang"
         "${CMAKE_CURRENT_SOURCE_DIR}/shaders/bvh_top.slang"
         "${CMAKE_CURRENT_SOURCE_DIR}/shaders/constants.slang"
+        "${CMAKE_CURRENT_SOURCE_DIR}/shaders/features.slang"
         "${CMAKE_CURRENT_SOURCE_DIR}/shaders/gfx_interop_layout.slang"
         "${CMAKE_CURRENT_SOURCE_DIR}/shaders/native_read.slang"
         "${CMAKE_CURRENT_SOURCE_DIR}/shaders/plain_load.slang"

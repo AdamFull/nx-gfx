@@ -26,6 +26,10 @@ struct shader_desc {
 struct shader_entry {
   shader_handle shader;
   nx::string_view entry_point = "main";
+  /// What nx_features (nxg_core) holds in this pipeline: the driver compiles
+  /// it without the branches a clear bit rules out. All ones is the shader
+  /// as it is written.
+  u32 features = ~0u;
 };
 
 struct blend_state {

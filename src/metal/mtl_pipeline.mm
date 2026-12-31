@@ -2,6 +2,7 @@
 #include "src/metal/mtl_internal.h"
 
 #include "core/foundation/platform/filesystem.h"
+#include "nx/gfx/shaders/core_layout.h"
 #include "src/pipeline_cache.h"
 
 namespace nx::gfx::detail {
@@ -123,15 +124,22 @@ void apply_blend(MTLRenderPipelineColorAttachmentDescriptor *attachment,
   }
 }
 
-id<MTLFunction> lookup_function(const MetalDeviceState &state,
-                                const gfx::shader_entry &entry,
-                                const nx::string_view pipeline_name,
-                                const char *stage) noexcept {
+/// An entry point as a pipeline's worker finishes it (specialize).
+struct MetalStage {
+  id<MTLFunction> function = nil;
+  id<MTLLibrary> library = nil;
+  u32 features = ~0u;
+};
+
+MetalStage lookup_function(const MetalDeviceState &state,
+                           const gfx::shader_entry &entry,
+                           const nx::string_view pipeline_name,
+                           const char *stage) noexcept {
   const MetalShader *shader = state.shaders.try_get(entry.shader);
   if (shader == nullptr || shader->library == nil) {
     nx::loge(log_rhi, "pipeline('{}'): {} shader handle is not live",
              pipeline_name, stage);
-    return nil;
+    return {};
   }
 
   NSString *name = to_ns_string(entry.entry_point);
@@ -140,14 +148,40 @@ id<MTLFunction> lookup_function(const MetalDeviceState &state,
     nx::loge(log_rhi, "pipeline('{}'): no {} entry point '{}' in the library",
              pipeline_name, stage, entry.entry_point);
   }
+  return {.function = function,
+          .library = shader->library,
+          .features = entry.features};
+}
+
+/// @p stage's function with its features constant set. Metal builds no
+/// pipeline from a function whose constants are not, defaults or not.
+id<MTLFunction> specialize(const MetalStage &stage,
+                           const nx::string_view pipeline_name) {
+  if (stage.function == nil ||
+      stage.function.functionConstantsDictionary.count == 0)
+    return stage.function;
+  MTLFunctionConstantValues *values = [[MTLFunctionConstantValues alloc] init];
+  [values setConstantValue:&stage.features
+                      type:MTLDataTypeUInt
+                   atIndex:NX_FEATURES_CONSTANT];
+  NSError *error = nil;
+  id<MTLFunction> function =
+      [stage.library newFunctionWithName:stage.function.name
+                          constantValues:values
+                                   error:&error];
+  if (function == nil)
+    nx::loge(log_rhi, "pipeline('{}'): '{}' does not take its features: {}",
+             pipeline_name, stage.function.name.UTF8String,
+             error != nil ? error.localizedDescription.UTF8String
+                          : "unknown error");
   return function;
 }
 
 struct MetalGraphicsPipelineJob {
   nx::string name;
   id<MTLDevice> device = nil;
-  id<MTLFunction> vertex = nil;
-  id<MTLFunction> fragment = nil;
+  MetalStage vertex;
+  MetalStage fragment;
   id<MTLBinaryArchive> archive = nil;
   nx::rw_lock *compile_lock = nullptr;
   MTLPixelFormat color_formats[MAX_COLOR_ATTACHMENTS] = {};
@@ -167,7 +201,7 @@ struct MetalGraphicsPipelineJob {
 struct MetalComputePipelineJob {
   nx::string name;
   id<MTLDevice> device = nil;
-  id<MTLFunction> function = nil;
+  MetalStage compute;
   id<MTLBinaryArchive> archive = nil;
   nx::rw_lock *compile_lock = nullptr;
   u32 group_size[3] = {1, 1, 1};
@@ -180,12 +214,12 @@ struct MetalComputePipelineJob {
   job.name = nx::string(desc.name);
   job.device = state.device;
   job.vertex = lookup_function(state, desc.vertex, desc.name, "vertex");
-  if (job.vertex == nil)
+  if (job.vertex.function == nil)
     return false;
   if (desc.fragment.shader.valid()) {
     job.fragment =
         lookup_function(state, desc.fragment, desc.name, "fragment");
-    if (job.fragment == nil)
+    if (job.fragment.function == nil)
       return false;
   }
   job.archive = state.pipeline_archive;
@@ -230,8 +264,8 @@ struct MetalComputePipelineJob {
   MetalComputePipelineJob job;
   job.name = nx::string(desc.name);
   job.device = state.device;
-  job.function = lookup_function(state, desc.compute, desc.name, "compute");
-  if (job.function == nil)
+  job.compute = lookup_function(state, desc.compute, desc.name, "compute");
+  if (job.compute.function == nil)
     return false;
   job.archive = state.pipeline_archive;
   job.compile_lock = &state.pipeline_archive_lock;
@@ -258,15 +292,18 @@ struct MetalComputePipelineJob {
 [[nodiscard]] MetalPipeline
 compile_graphics_pipeline(const MetalGraphicsPipelineJob &job) {
   MetalPipeline pipeline;
-  if (job.device == nil || job.vertex == nil || job.compile_lock == nullptr)
+  if (job.device == nil || job.vertex.function == nil || job.compile_lock == nullptr)
     return pipeline;
 
   @autoreleasepool {
     MTLRenderPipelineDescriptor *info =
         [[MTLRenderPipelineDescriptor alloc] init];
     info.label = to_ns_string(job.name.view());
-    info.vertexFunction = job.vertex;
-    info.fragmentFunction = job.fragment;
+    info.vertexFunction = specialize(job.vertex, job.name.view());
+    info.fragmentFunction = specialize(job.fragment, job.name.view());
+    if (info.vertexFunction == nil ||
+        (job.fragment.function != nil && info.fragmentFunction == nil))
+      return pipeline;
     info.rasterSampleCount = job.sample_count;
     info.inputPrimitiveTopology = to_mtl_topology_class(job.topology);
     for (u32 i = 0; i < job.color_count; ++i) {
@@ -325,14 +362,16 @@ compile_graphics_pipeline(const MetalGraphicsPipelineJob &job) {
 [[nodiscard]] MetalPipeline
 compile_compute_pipeline(const MetalComputePipelineJob &job) {
   MetalPipeline pipeline;
-  if (job.device == nil || job.function == nil || job.compile_lock == nullptr)
+  if (job.device == nil || job.compute.function == nil || job.compile_lock == nullptr)
     return pipeline;
 
   @autoreleasepool {
     MTLComputePipelineDescriptor *info =
         [[MTLComputePipelineDescriptor alloc] init];
     info.label = to_ns_string(job.name.view());
-    info.computeFunction = job.function;
+    info.computeFunction = specialize(job.compute, job.name.view());
+    if (info.computeFunction == nil)
+      return pipeline;
     if (job.archive != nil)
       info.binaryArchives = @[ job.archive ];
 

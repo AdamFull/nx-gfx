@@ -17,6 +17,9 @@
 #define NX_CONSTANTS_BYTES 4096u
 #define NX_CONSTANTS_ALIGNMENT 256u
 
+// The specialization constant a pipeline sets (shader_entry::features).
+#define NX_FEATURES_CONSTANT 0
+
 // Zeroed bytes a read through a null device address lands on instead. Large
 // enough for the biggest single read: one geometry page.
 #define NX_NULL_PAGE_BYTES (128u * 1024u)

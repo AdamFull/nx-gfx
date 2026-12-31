@@ -99,6 +99,15 @@ public SamplerState get_sampler(uint index) {
 
 #endif
 
+/// The pipeline's shader_entry::features, which the driver knows when it
+/// compiles: all ones unless the pipeline says otherwise.
+[vk::constant_id(NX_FEATURES_CONSTANT)]
+public const uint nx_features = 0xFFFFFFFFu;
+
+public bool nx_has_feature(uint feature) {
+    return (nx_features & feature) != 0u;
+}
+
 // Always true, and makes the driver give each thread a kilobyte of stack.
 // Mali r54p3 gives a large fragment shader less than it spills, and threads
 // then overwrite each other's values. @p seed is any value of the thread's.
