@@ -660,6 +660,38 @@ void MetalCommandContext::push_constants(const void *data, const u32 size,
                              atIndex:PUSH_CONSTANT_BUFFER_INDEX];
 }
 
+void MetalCommandContext::bind_constants(const u64 address) {
+  if (m_state == nullptr)
+    return;
+  if (ctx_slot().encoder == nil && ctx_slot().compute_encoder == nil) {
+    nx::loge(log_rhi, "bind_constants outside a pass");
+    return;
+  }
+  const ConstantBuffers::Place place = m_state->constant_buffers.find(address);
+  const MetalBuffer *const buffer = m_state->buffers.try_get(place.buffer);
+  if (buffer == nullptr || place.offset % CONSTANTS_ALIGNMENT != 0) {
+    nx::loge(log_rhi,
+             "bind_constants: {:#x} is not an aligned address in a live "
+             "uniform buffer",
+             address);
+    return;
+  }
+
+  if (ctx_slot().compute_encoder != nil) {
+    [ctx_slot().compute_encoder setBuffer:buffer->buffer
+                                   offset:place.offset
+                                  atIndex:CONSTANTS_BUFFER_INDEX];
+    return;
+  }
+
+  [ctx_slot().encoder setVertexBuffer:buffer->buffer
+                               offset:place.offset
+                              atIndex:CONSTANTS_BUFFER_INDEX];
+  [ctx_slot().encoder setFragmentBuffer:buffer->buffer
+                                 offset:place.offset
+                                atIndex:CONSTANTS_BUFFER_INDEX];
+}
+
 void MetalCommandContext::draw(const u32 vertex_count, const u32 instance_count,
                                const u32 first_vertex,
                                const u32 first_instance) {

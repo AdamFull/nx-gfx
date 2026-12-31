@@ -98,6 +98,7 @@ public:
   void bind_pipeline(gfx::pipeline_handle pipeline);
   /// Sets the whole 128-byte push block. Offset/size in bytes.
   void push_constants(const void *data, u32 size, u32 offset = 0);
+  void bind_constants(u64 address);
 
   void bind_index_buffer(gfx::buffer_handle buffer, gfx::index_type type, u64 offset = 0);
 

@@ -110,6 +110,20 @@ bool VulkanDevice::create_bindless_heap() {
   if (!create_bindless_globals())
     return false;
 
+  const VkDescriptorSetLayoutBinding constants{
+      CONSTANTS_BINDING, VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER_DYNAMIC, 1,
+      VK_SHADER_STAGE_ALL, nullptr};
+  VkDescriptorSetLayoutCreateInfo constants_info{
+      VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_CREATE_INFO};
+  constants_info.bindingCount = 1;
+  constants_info.pBindings = &constants;
+  NX_VK_DEVICE_TRY(*this, m_vk.vkCreateDescriptorSetLayout(
+                              m_device, &constants_info, nullptr,
+                              &m_bindless.constants_layout));
+  set_object_name(vk_handle_value(m_bindless.constants_layout),
+                  VK_OBJECT_TYPE_DESCRIPTOR_SET_LAYOUT,
+                  "constants descriptor layout");
+
   VkPushConstantRange push_range{};
   push_range.stageFlags = VK_SHADER_STAGE_ALL;
   push_range.offset = 0;
@@ -117,8 +131,10 @@ bool VulkanDevice::create_bindless_heap() {
 
   VkPipelineLayoutCreateInfo pipeline_layout{
       VK_STRUCTURE_TYPE_PIPELINE_LAYOUT_CREATE_INFO};
-  pipeline_layout.setLayoutCount = 1;
-  pipeline_layout.pSetLayouts = &m_bindless.layout;
+  const VkDescriptorSetLayout set_layouts[] = {m_bindless.layout,
+                                               m_bindless.constants_layout};
+  pipeline_layout.setLayoutCount = nx::cast<u32>(std::size(set_layouts));
+  pipeline_layout.pSetLayouts = set_layouts;
   pipeline_layout.pushConstantRangeCount = 1;
   pipeline_layout.pPushConstantRanges = &push_range;
   NX_VK_DEVICE_TRY(*this,
@@ -251,6 +267,14 @@ bool VulkanDevice::create_descriptor_heaps() {
   m_bindless.mappings[3] = map(BINDLESS_BINDING_GLOBALS,
                                VK_SPIRV_RESOURCE_TYPE_UNIFORM_BUFFER_BIT_EXT,
                                m_bindless.globals_offset, 0);
+  VkDescriptorSetAndBindingMappingEXT &constants = m_bindless.mappings[4];
+  constants = {VK_STRUCTURE_TYPE_DESCRIPTOR_SET_AND_BINDING_MAPPING_EXT};
+  constants.descriptorSet = CONSTANTS_SET;
+  constants.firstBinding = CONSTANTS_BINDING;
+  constants.bindingCount = 1;
+  constants.resourceMask = VK_SPIRV_RESOURCE_TYPE_UNIFORM_BUFFER_BIT_EXT;
+  constants.source = VK_DESCRIPTOR_MAPPING_SOURCE_PUSH_ADDRESS_EXT;
+  constants.sourceData.pushAddressOffset = PUSH_CONSTANT_SIZE;
 
   nx::logd(nx::log::rhi,
            "descriptor heaps: {} samplers, {} textures, {} rw-textures in {} + "
@@ -358,6 +382,9 @@ void VulkanDevice::destroy_bindless() noexcept {
     m_vk.vkDestroyPipelineLayout(m_device, m_pipeline_layout, nullptr);
     m_pipeline_layout = VK_NULL_HANDLE;
   }
+  if (m_bindless.constants_layout != VK_NULL_HANDLE)
+    m_vk.vkDestroyDescriptorSetLayout(m_device, m_bindless.constants_layout,
+                                      nullptr);
   if (m_bindless.layout != VK_NULL_HANDLE)
     m_vk.vkDestroyDescriptorSetLayout(m_device, m_bindless.layout, nullptr);
   if (m_bindless.pool != VK_NULL_HANDLE)

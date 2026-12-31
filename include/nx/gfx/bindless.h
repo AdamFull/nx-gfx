@@ -25,6 +25,14 @@ inline constexpr u32 MAX_BINDLESS_RW_TEXTURES = NX_BINDLESS_MAX_RW_TEXTURES;
 
 inline constexpr u32 PUSH_CONSTANT_SIZE = 128;
 
+inline constexpr u32 CONSTANTS_SET = NX_CONSTANTS_SET;
+inline constexpr u32 CONSTANTS_BINDING = NX_CONSTANTS_BINDING;
+
+/// The most a shader reads of what bind_constants() binds, and what its place
+/// in its buffer is a multiple of.
+inline constexpr u32 CONSTANTS_BYTES = NX_CONSTANTS_BYTES;
+inline constexpr u32 CONSTANTS_ALIGNMENT = NX_CONSTANTS_ALIGNMENT;
+
 inline constexpr u32 BINDLESS_INVALID_INDEX = ~0u;
 
 /// The sampler slot every device fills first, before any sampler it is asked

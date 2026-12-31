@@ -8,6 +8,15 @@
 #define NX_BINDLESS_BINDING_RW_TEXTURES 2u
 #define NX_BINDLESS_BINDING_GLOBALS 3u
 
+// The constants a pass binds (bind_constants), which a shader declares as
+//   [[vk::binding(NX_CONSTANTS_BINDING, NX_CONSTANTS_SET)]]
+//   ConstantBuffer<T, ScalarDataLayout> name : register(NX_CONSTANTS_REGISTER);
+#define NX_CONSTANTS_SET 1u
+#define NX_CONSTANTS_BINDING 0u
+#define NX_CONSTANTS_REGISTER b2
+#define NX_CONSTANTS_BYTES 4096u
+#define NX_CONSTANTS_ALIGNMENT 256u
+
 // Zeroed bytes a read through a null device address lands on instead. Large
 // enough for the biggest single read: one geometry page.
 #define NX_NULL_PAGE_BYTES (128u * 1024u)

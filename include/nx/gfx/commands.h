@@ -109,8 +109,15 @@ void push_constants(command_list &cmd, const void *data, u32 size,
                     u32 offset = 0);
 void push_constants(command_list &cmd, std::span<const std::byte> bytes,
                     u32 offset = 0);
-/// The only buffer binding: everything else a shader reads is reached
-/// bindlessly. Index fetch is fixed-function on every backend.
+/// Binds the constants at @p address for the rest of the pass, for every stage
+/// that declares them (NX_CONSTANTS_SET in shaders/core_layout.h): a struct of
+/// up to CONSTANTS_BYTES that many shader reads take fields of, which a GPU
+/// reads without holding it in registers as it does one loaded through an
+/// NxPtr. @p address is a multiple of CONSTANTS_ALIGNMENT into a buffer of
+/// Uniform and DeviceAddress usage. Bind again after end_native().
+void bind_constants(command_list &cmd, u64 address);
+/// Beside bind_constants() the only buffer binding: everything else a shader
+/// reads is reached bindlessly. Index fetch is fixed-function on every backend.
 void bind_index_buffer(command_list &cmd, buffer_handle buffer, index_type type,
                        u64 offset = 0);
 

@@ -16,6 +16,7 @@
 #include "nx/gfx/reflection.h"
 #include "nx/gfx/types.h"
 #include "nx/gfx/vulkan.h"
+#include "src/constant_buffers.h"
 #include "src/pipeline_cache.h"
 #include "src/vulkan/vk_breadcrumbs.h"
 #include "src/vulkan/vk_common.h"
@@ -25,6 +26,7 @@
 #include "src/vulkan/vk_mem_alloc_include.h"
 #include "src/vulkan/vk_render_pass.h"
 #include "src/vulkan/vk_resource_ledger.h"
+#include "src/vulkan/vk_spirv.h"
 #include "src/vulkan/vk_upload.h"
 #if defined(VK_USE_PLATFORM_WIN32_KHR)
 #include "src/vulkan/vk_composition_win32.h"
@@ -112,6 +114,10 @@ struct VulkanBuffer {
   u64 size = 0;
   gfx::buffer_usage_flags usage = gfx::buffer_usage::None;
   QueueOwner owner = QueueOwner::Unknown;
+  /// What bind_constants() binds of a Uniform buffer, at a dynamic offset. On
+  /// the descriptor-heap route there is neither.
+  VkDescriptorPool constants_pool = VK_NULL_HANDLE;
+  VkDescriptorSet constants = VK_NULL_HANDLE;
 };
 
 struct VulkanAccelerationStructure {
@@ -147,7 +153,7 @@ struct VulkanShader {
     u32 local_size[3] = {};
   };
   nx::small_vector<ComputeEntry, 4> compute_entries;
-  nx::small_vector<nx::string, 4> entry_points;
+  nx::small_vector<SpirvEntry, 4> entry_points;
   gfx::shader_reflection reflection;
 };
 
@@ -157,6 +163,8 @@ struct VulkanPipeline {
   /// Dynamic in every graphics pipeline; binding one restores its own.
   VkCullModeFlags cull = VK_CULL_MODE_NONE;
   VkFrontFace front_face = VK_FRONT_FACE_COUNTER_CLOCKWISE;
+  bool reads_constants = false;
+  nx::id_string name;
 };
 
 struct VulkanGraphicsPipelineCompileJob;
@@ -176,7 +184,9 @@ struct DescriptorHeapBuffer {
 };
 
 struct BindlessHeap {
-  /// The descriptor-set route.
+  /// The descriptor-set route. Constants have a set of their own: a dynamic
+  /// uniform buffer cannot be in an update-after-bind set.
+  VkDescriptorSetLayout constants_layout = VK_NULL_HANDLE;
   VkDescriptorPool pool = VK_NULL_HANDLE;
   VkDescriptorSetLayout layout = VK_NULL_HANDLE;
   VkDescriptorSet set = VK_NULL_HANDLE;
@@ -189,7 +199,7 @@ struct BindlessHeap {
   VkDeviceSize sampler_stride = 0;
   VkDeviceSize rw_offset = 0;
   VkDeviceSize globals_offset = 0;
-  VkDescriptorSetAndBindingMappingEXT mappings[4] = {};
+  VkDescriptorSetAndBindingMappingEXT mappings[5] = {};
   /// The globals uniform, followed by the null page its address names.
   VkBuffer globals = VK_NULL_HANDLE;
   VmaAllocation globals_allocation = nullptr;
@@ -289,10 +299,8 @@ public:
   void bind_pipeline(gfx::pipeline_handle pipeline);
   /// Sets the whole 128-byte push block. Offset/size in bytes.
   void push_constants(const void *data, u32 size, u32 offset = 0);
+  void bind_constants(u64 address);
 
-  /// The only buffer binding in the API: everything else a shader reads is
-  /// reached bindlessly by device address. An index buffer cannot be, because
-  /// the index fetch is fixed-function on both backends.
   void bind_index_buffer(gfx::buffer_handle buffer, gfx::index_type type,
                          u64 offset = 0);
 
@@ -376,6 +384,9 @@ private:
   /// (VulkanDevice::indirect_bounce).
   void bounce_indirect(const VulkanBuffer &buffer,
                        const gfx::buffer_barrier &desc);
+  /// Logs an error where the bound pipeline reads constants the pass has not
+  /// bound; elsewhere it would read an earlier pass's, or none.
+  void expect_constants() const;
 
   VkCommandBuffer m_cmd = VK_NULL_HANDLE;
   VulkanDevice *m_device = nullptr;
@@ -386,6 +397,9 @@ private:
   CommandSlot *m_slot = nullptr;
   u32 m_position = 0;
   bool m_in_render_pass = false;
+  bool m_reads_constants = false;
+  bool m_constants_bound = false;
+  nx::id_string m_pipeline_name;
   /// What VulkanBreadcrumbs::end takes for each debug group open.
   nx::small_vector<u32, 8> m_breadcrumbs;
 };
@@ -866,6 +880,9 @@ public:
   [[nodiscard]] bool descriptor_heap() const noexcept {
     return m_routes.descriptor_heap;
   }
+  [[nodiscard]] const ConstantBuffers &constant_buffers() const noexcept {
+    return m_constant_buffers;
+  }
   /// Binds the bindless slots, set or heaps, for every bind point.
   void bind_bindless(VkCommandBuffer cmd) const noexcept;
   /// What a pipeline on the descriptor-heap route maps the bindless set's
@@ -1081,6 +1098,7 @@ private:
 
   nx::sync_slot_map<VulkanTexture, gfx::texture_handle> m_textures;
   nx::sync_slot_map<VulkanBuffer, gfx::buffer_handle> m_buffers;
+  ConstantBuffers m_constant_buffers;
   nx::sync_slot_map<VulkanAccelerationStructure,
                     gfx::acceleration_structure_handle>
       m_acceleration_structures;
@@ -1134,6 +1152,8 @@ private:
   /// the device makes for itself.
   [[nodiscard]] gfx::buffer_handle
   create_buffer(const gfx::buffer_desc &desc, VkBufferUsageFlags extra_usage);
+  [[nodiscard]] bool create_constants_set(VulkanBuffer &buffer);
+  void destroy_constants_set(const VulkanBuffer &buffer) noexcept;
 
   struct PendingReplace {
     gfx::texture_handle target;

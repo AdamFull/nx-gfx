@@ -469,6 +469,10 @@ void push_constants(command_list &cmd, const std::span<const std::byte> bytes,
   be(cmd).push_constants(bytes.data(), nx::cast<u32>(bytes.size()), offset);
 }
 
+void bind_constants(command_list &cmd, const u64 address) {
+  be(cmd).bind_constants(address);
+}
+
 void bind_index_buffer(command_list &cmd, const buffer_handle buffer,
                        const index_type type, const u64 offset) {
   be(cmd).bind_index_buffer(buffer, type, offset);

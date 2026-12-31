@@ -1752,6 +1752,7 @@ void VulkanDevice::shutdown() noexcept {
       });
   m_acceleration_structures.clear();
   m_buffers.for_each([this](VulkanBuffer &buf) {
+    destroy_constants_set(buf);
     if (buf.buffer != VK_NULL_HANDLE)
       vmaDestroyBuffer(m_allocator, buf.buffer, buf.allocation);
   });
@@ -2176,6 +2177,8 @@ void VulkanDevice::collect_garbage(
                          info.pName != nullptr ? nx::string_view(info.pName)
                                                : nx::string_view{});
       m_uploader.forget(buffer->buffer);
+      m_constant_buffers.remove(pending.buffer);
+      destroy_constants_set(*buffer);
       vmaDestroyBuffer(m_allocator, buffer->buffer, buffer->allocation);
       m_buffers.erase(pending.buffer);
     }
@@ -2271,6 +2274,7 @@ void VulkanCommandContext::end_native() noexcept {
   if (m_device == nullptr || m_cmd == VK_NULL_HANDLE)
     return;
   m_device->bind_bindless(m_cmd);
+  m_constants_bound = false;
 }
 
 void VulkanDevice::describe_loss(gfx::gpu_crash_report &out) {

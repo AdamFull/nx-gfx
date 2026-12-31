@@ -14,6 +14,7 @@
 #include "core/foundation/diagnostics/log.h"
 #include "core/foundation/threading/sync.h"
 #include "core/foundation/threading/thread.h"
+#include "src/constant_buffers.h"
 #include "src/metal/mtl_device.h"
 
 #include <atomic>
@@ -296,6 +297,7 @@ struct MetalDeviceState {
 
   nx::sync_slot_map<MetalTexture, gfx::texture_handle> textures;
   nx::sync_slot_map<MetalBuffer, gfx::buffer_handle> buffers;
+  ConstantBuffers constant_buffers;
   nx::slot_map<MetalSampler, gfx::sampler_handle> samplers;
   nx::slot_map<MetalHeap, gfx::heap_handle> heaps;
   nx::sync_slot_map<MetalShader, gfx::shader_handle> shaders;
@@ -340,6 +342,8 @@ struct MetalDeviceState {
 
 inline constexpr u32 PUSH_CONSTANT_BUFFER_INDEX = 0;
 inline constexpr u32 BINDLESS_BUFFER_INDEX = 1;
+/// NX_CONSTANTS_REGISTER's.
+inline constexpr u32 CONSTANTS_BUFFER_INDEX = 2;
 
 [[nodiscard]] bool create_bindless_heap(MetalDeviceState &state,
                                         const gfx::device_caps &caps);

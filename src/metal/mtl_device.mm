@@ -139,6 +139,7 @@ void collect_garbage(MetalDeviceState &state, const u64 completed_frame) {
     if (const MetalBuffer *buffer = state.buffers.try_get(pending.buffer)) {
       if (!buffer->in_bindless_heap && buffer->bindless_visible)
         forget_resident(state, buffer->buffer);
+      state.constant_buffers.remove(pending.buffer);
       state.buffers.erase(pending.buffer);
     }
 
@@ -1125,6 +1126,8 @@ gfx::buffer_handle MetalDevice::create_buffer(const gfx::buffer_desc &desc) {
   MetalBuffer &stored = *m_state->buffers.try_get(handle);
   if (stored.bindless_visible && !stored.in_bindless_heap)
     track_resident(*m_state, stored.buffer, true);
+  if (stored.bindless_visible && desc.usage.has(gfx::buffer_usage::Uniform))
+    m_state->constant_buffers.add(buffer_address(handle), desc.size, handle);
 
   return handle;
 }

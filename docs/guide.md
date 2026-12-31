@@ -84,8 +84,9 @@ descriptor-heap route, in a resource heap and a sampler heap: host-visible
 buffers the slots are written into and bound by address at the start of every
 command buffer. Pipelines there have no layout; each stage maps the set's four
 bindings onto constant heap offsets, so the same SPIR-V runs on both, and push
-constants become push data. The route needs `VK_EXT_descriptor_heap`,
-`VK_KHR_maintenance5` and dynamic rendering in effect;
+constants become push data, with the bound constants' address after them. The
+route needs `VK_EXT_descriptor_heap`, `VK_KHR_maintenance5` and dynamic
+rendering in effect;
 `device_caps::descriptor_heap` says whether it was taken. It is opt-in: on an
 NVIDIA driver a sampled read returns zeros when the same shader also reads
 that image without a sampler and its heap index is not constant.
@@ -136,9 +137,26 @@ lacks gets (`part_counts` says what it has). The ABI (`bindless.h`,
 | --- | --- |
 | set, bindings | set 0: samplers 0, textures 1, storage textures 2, globals 3 |
 | capacities | 1024 samplers, 65535 textures, 8192 storage textures; a device fills min(capacity, its limit); Metal lays arrays out at these sizes |
-| push block | `PUSH_CONSTANT_SIZE`, 128 bytes; the index buffer is the only buffer binding |
+| push block | `PUSH_CONSTANT_SIZE`, 128 bytes |
+| constants | set 1, binding 0 (Metal: buffer 2): up to `CONSTANTS_BYTES`, 4 KiB, from an address `bind_constants` takes |
 | globals | the null page's address, then, on Vulkan, a zero for `nx_absent_address` |
 | null page | `NX_NULL_PAGE_BYTES`, 128 KiB of zeros, its address in the globals |
+
+Beside the index buffer the constants are the only buffer binding. Use them for
+a struct that a long shader keeps taking fields of, such as a view's record:
+loaded through an `NxPtr` it stays in registers for as long as any field is
+wanted, and spills; bound, its fields are read where they are used. Everything
+else is an address in the push block. `bind_constants` takes the address of a
+struct in a buffer of `Uniform` and `DeviceAddress` usage, at a multiple of
+`CONSTANTS_ALIGNMENT` (256) into it, and holds until the pass ends or the next
+call. A pipeline whose shaders read constants has them bound before it draws or
+dispatches; outside Shipping the Vulkan backend logs an error where its pass
+bound none. The shader's half:
+
+```slang
+[[vk::binding(NX_CONSTANTS_BINDING, NX_CONSTANTS_SET)]]
+ConstantBuffer<View, ScalarDataLayout> g_view : register(NX_CONSTANTS_REGISTER);
+```
 
 A texture's sampled slot is its handle index, so the texture capacity bounds
 the textures alive at once. A slot holds a view of the texture's own type, so

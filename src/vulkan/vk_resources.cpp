@@ -666,8 +666,12 @@ VulkanDevice::create_buffer(const gfx::buffer_desc &desc,
   }
 
   VkBufferCreateInfo info{VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO};
-  info.size = desc.size;
   gfx::buffer_usage_flags usage = desc.usage;
+  const bool constants = (usage & gfx::buffer_usage::Uniform) &&
+                         (usage & gfx::buffer_usage::DeviceAddress);
+  // The constants' descriptor spans CONSTANTS_BYTES from wherever it is put,
+  // and may not run past the buffer.
+  info.size = desc.size + (constants ? CONSTANTS_BYTES : 0u);
   if (m_indirect_bounce != VK_NULL_HANDLE &&
       (usage & gfx::buffer_usage::Indirect))
     usage |= gfx::buffer_usage::CopySrc | gfx::buffer_usage::CopyDst;
@@ -706,17 +710,60 @@ VulkanDevice::create_buffer(const gfx::buffer_desc &desc,
     buffer.device_address =
         m_vk.vkGetBufferDeviceAddressKHR(m_device, &address_info);
   }
+  if (constants && !create_constants_set(buffer)) {
+    nx::loge(nx::log::rhi, "create_buffer('{}'): no set for its constants",
+             desc.name);
+    destroy_constants_set(buffer);
+    vmaDestroyBuffer(m_allocator, buffer.buffer, buffer.allocation);
+    return {};
+  }
 
   gfx::buffer_handle handle;
   {
     const nx::scoped_lock<nx::mutex> held(m_garbage_lock);
     handle = m_buffers.insert(VulkanBuffer(buffer));
   }
+  if (constants)
+    m_constant_buffers.add(buffer.device_address, desc.size, handle);
   m_ledger.created(gfx::gpu_resource_kind::Buffer, handle.raw(),
                    allocation_info.size, desc.name);
   set_object_name(vk_handle_value(buffer.buffer), VK_OBJECT_TYPE_BUFFER,
                   desc.name);
   return handle;
+}
+
+bool VulkanDevice::create_constants_set(VulkanBuffer &buffer) {
+  if (m_routes.descriptor_heap)
+    return true;
+  const VkDescriptorPoolSize size{VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER_DYNAMIC, 1};
+  VkDescriptorPoolCreateInfo pool{
+      VK_STRUCTURE_TYPE_DESCRIPTOR_POOL_CREATE_INFO};
+  pool.maxSets = 1;
+  pool.poolSizeCount = 1;
+  pool.pPoolSizes = &size;
+  NX_VK_DEVICE_TRY(*this, m_vk.vkCreateDescriptorPool(m_device, &pool, nullptr,
+                                                      &buffer.constants_pool));
+  VkDescriptorSetAllocateInfo set{
+      VK_STRUCTURE_TYPE_DESCRIPTOR_SET_ALLOCATE_INFO};
+  set.descriptorPool = buffer.constants_pool;
+  set.descriptorSetCount = 1;
+  set.pSetLayouts = &m_bindless.constants_layout;
+  NX_VK_DEVICE_TRY(
+      *this, m_vk.vkAllocateDescriptorSets(m_device, &set, &buffer.constants));
+  const VkDescriptorBufferInfo range{buffer.buffer, 0, CONSTANTS_BYTES};
+  VkWriteDescriptorSet write{VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET};
+  write.dstSet = buffer.constants;
+  write.dstBinding = CONSTANTS_BINDING;
+  write.descriptorCount = 1;
+  write.descriptorType = VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER_DYNAMIC;
+  write.pBufferInfo = &range;
+  m_vk.vkUpdateDescriptorSets(m_device, 1, &write, 0, nullptr);
+  return true;
+}
+
+void VulkanDevice::destroy_constants_set(const VulkanBuffer &buffer) noexcept {
+  if (buffer.constants_pool != VK_NULL_HANDLE)
+    m_vk.vkDestroyDescriptorPool(m_device, buffer.constants_pool, nullptr);
 }
 
 void VulkanDevice::destroy_buffer(const gfx::buffer_handle handle) noexcept {
@@ -1350,6 +1397,7 @@ void VulkanCommandContext::begin_render_pass(
     return;
 
   push_debug_group(desc.name);
+  m_constants_bound = false;
 
   nx::fixed_vector<PassColor, MAX_COLOR_ATTACHMENTS> colors;
   u32 width = desc.render_area.extent.width;

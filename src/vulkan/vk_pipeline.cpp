@@ -35,12 +35,14 @@ struct VulkanGraphicsPipelineCompileJob {
   gfx::compare_op depth_compare = gfx::compare_op::LessOrEqual;
   u32 sample_count = 1;
   bool sample_shading = false;
+  bool reads_constants = false;
 };
 
 struct VulkanComputePipelineCompileJob {
   nx::string name;
   nx::string entry;
   VkShaderModule shader = VK_NULL_HANDLE;
+  bool reads_constants = false;
 };
 
 /// RAII owner for an unpublished native pipeline. Cancellation and failed
@@ -56,7 +58,9 @@ public:
   VulkanCompiledPipeline(VulkanCompiledPipeline &&other) noexcept
       : m_owner(other.m_owner), m_pipeline(other.m_pipeline),
         m_bind_point(other.m_bind_point), m_cull(other.m_cull),
-        m_front_face(other.m_front_face), m_name(std::move(other.m_name)) {
+        m_front_face(other.m_front_face),
+        m_reads_constants(other.m_reads_constants),
+        m_name(std::move(other.m_name)) {
     other.m_owner = nullptr;
     other.m_pipeline = VK_NULL_HANDLE;
   }
@@ -69,6 +73,7 @@ public:
       m_bind_point = other.m_bind_point;
       m_cull = other.m_cull;
       m_front_face = other.m_front_face;
+      m_reads_constants = other.m_reads_constants;
       m_name = std::move(other.m_name);
       other.m_owner = nullptr;
       other.m_pipeline = VK_NULL_HANDLE;
@@ -97,6 +102,7 @@ private:
   VkPipelineBindPoint m_bind_point = VK_PIPELINE_BIND_POINT_GRAPHICS;
   VkCullModeFlags m_cull = VK_CULL_MODE_NONE;
   VkFrontFace m_front_face = VK_FRONT_FACE_COUNTER_CLOCKWISE;
+  bool m_reads_constants = false;
   nx::string m_name;
 };
 
@@ -340,45 +346,25 @@ namespace {
 
 /// Names every OpEntryPoint in @p code. Leaves @p out empty if the blob is not
 /// SPIR-V this can walk, which the callers read as "do not check".
-void collect_entry_points(const void *const code, const usize bytes,
-                          nx::small_vector<nx::string, 4> &out) {
-  constexpr u32 SPIRV_MAGIC = 0x07230203u;
-  constexpr u32 OP_ENTRY_POINT = 15u;
-  constexpr usize HEADER_WORDS = 5;
-  // Execution model, entry id, then the name as a NUL-padded literal.
-  constexpr u32 ENTRY_PREFIX_WORDS = 3;
-
-  const auto *const words = static_cast<const u32 *>(code);
-  const usize count = bytes / sizeof(u32);
-  if (count <= HEADER_WORDS || words[0] != SPIRV_MAGIC)
-    return;
-
-  for (usize i = HEADER_WORDS; i < count;) {
-    const u32 op = words[i] & 0xFFFFu;
-    const usize length = words[i] >> 16u;
-    if (length == 0 || i + length > count)
-      return;
-    if (op == OP_ENTRY_POINT && length > ENTRY_PREFIX_WORDS) {
-      const auto *const name =
-          reinterpret_cast<const char *>(&words[i + ENTRY_PREFIX_WORDS]);
-      const usize room = (length - ENTRY_PREFIX_WORDS) * sizeof(u32);
-      usize n = 0;
-      while (n < room && name[n] != '\0')
-        ++n;
-      out.push_back(nx::string(nx::string_view(name, n)));
-    }
-    i += length;
-  }
+[[nodiscard]] const SpirvEntry *
+find_entry(const VulkanShader &shader, const nx::string_view name) noexcept {
+  for (const SpirvEntry &entry : shader.entry_points)
+    if (entry.name.view() == name)
+      return &entry;
+  return nullptr;
 }
 
 [[nodiscard]] bool declares_entry(const VulkanShader &shader,
                                   const nx::string_view entry) noexcept {
-  if (shader.entry_points.empty())
-    return true;
-  for (const nx::string &name : shader.entry_points)
-    if (name.view() == entry)
-      return true;
-  return false;
+  return shader.entry_points.empty() || find_entry(shader, entry) != nullptr;
+}
+
+[[nodiscard]] bool reads_constants(const VulkanShader *const shader,
+                                   const nx::string_view name) noexcept {
+  if (shader == nullptr)
+    return false;
+  const SpirvEntry *const entry = find_entry(*shader, name);
+  return entry != nullptr && entry->reads_constants;
 }
 
 } // namespace
@@ -395,7 +381,8 @@ gfx::shader_handle VulkanDevice::create_shader(const gfx::shader_desc &desc) {
   if (shader.module == VK_NULL_HANDLE)
     return {};
 
-  collect_entry_points(desc.code, desc.code_size, shader.entry_points);
+  shader.entry_points = spirv_entries(
+      {static_cast<const u32 *>(desc.code), desc.code_size / sizeof(u32)});
   aftermath().shader(desc.code, desc.code_size, desc.name);
 
   if (desc.reflection != nullptr)
@@ -507,6 +494,8 @@ bool VulkanDevice::prepare_graphics_pipeline(
   job.fragment_entry = nx::string(desc.fragment.entry_point);
   job.primitive = ps->module;
   job.fragment = fs != nullptr ? fs->module : VK_NULL_HANDLE;
+  job.reads_constants = reads_constants(ps, primitive.entry_point) ||
+                        reads_constants(fs, desc.fragment.entry_point);
   job.color_count = nx::min(desc.color_count, MAX_COLOR_ATTACHMENTS);
   for (u32 i = 0; i < job.color_count; ++i) {
     job.color_formats[i] = desc.color_formats[i];
@@ -676,6 +665,7 @@ VulkanCompiledPipeline VulkanDevice::compile_graphics_pipeline(
   compiled.m_bind_point = VK_PIPELINE_BIND_POINT_GRAPHICS;
   compiled.m_cull = raster.cullMode;
   compiled.m_front_face = raster.frontFace;
+  compiled.m_reads_constants = job.reads_constants;
   compiled.m_name = job.name;
   // The cache is created without EXTERNALLY_SYNCHRONIZED, so the driver
   // guards it from other compiles: held shared, they still run together.
@@ -736,6 +726,7 @@ bool VulkanDevice::prepare_compute_pipeline(
   job.name = nx::string(desc.name);
   job.entry = nx::string(desc.compute.entry_point);
   job.shader = cs->module;
+  job.reads_constants = reads_constants(cs, desc.compute.entry_point);
   out = std::move(job);
   return true;
 }
@@ -776,6 +767,7 @@ VulkanCompiledPipeline VulkanDevice::compile_compute_pipeline(
   VulkanCompiledPipeline compiled;
   compiled.m_owner = this;
   compiled.m_bind_point = VK_PIPELINE_BIND_POINT_COMPUTE;
+  compiled.m_reads_constants = job.reads_constants;
   compiled.m_name = job.name;
   const nx::shared_lock<nx::rw_lock> using_cache(m_pipeline_cache_use);
   if (NX_VK_DEVICE_CHECK(*this, m_vk.vkCreateComputePipelines(
@@ -903,6 +895,8 @@ VulkanDevice::publish_pipeline(gfx::pipeline_job &&opaque) {
   pipeline.bind_point = compiled.m_bind_point;
   pipeline.cull = compiled.m_cull;
   pipeline.front_face = compiled.m_front_face;
+  pipeline.reads_constants = compiled.m_reads_constants;
+  pipeline.name = nx::id_string(compiled.m_name.view());
   const nx::string name = std::move(compiled.m_name);
   compiled.m_owner = nullptr;
   compiled.m_pipeline = VK_NULL_HANDLE;
@@ -941,6 +935,8 @@ void VulkanCommandContext::bind_pipeline(const gfx::pipeline_handle handle) {
     return;
   m_device->vk().vkCmdBindPipeline(m_cmd, pipeline->bind_point,
                                    pipeline->pipeline);
+  m_reads_constants = pipeline->reads_constants;
+  m_pipeline_name = pipeline->name;
   if (pipeline->bind_point == VK_PIPELINE_BIND_POINT_GRAPHICS) {
     m_device->vk().vkCmdSetCullModeEXT(m_cmd, pipeline->cull);
     m_device->vk().vkCmdSetFrontFaceEXT(m_cmd, pipeline->front_face);
@@ -972,6 +968,35 @@ void VulkanCommandContext::push_constants(const void *data, const u32 size,
                                     VK_SHADER_STAGE_ALL, offset, size, data);
 }
 
+void VulkanCommandContext::bind_constants(const u64 address) {
+  if (m_device == nullptr)
+    return;
+  const ConstantBuffers::Place place =
+      m_device->constant_buffers().find(address);
+  const VulkanBuffer *const buffer = m_device->buffer(place.buffer);
+  if (buffer == nullptr || place.offset % CONSTANTS_ALIGNMENT != 0) {
+    nx::loge(nx::log::rhi,
+             "bind_constants: {:#x} is not an aligned address in a live "
+             "uniform buffer",
+             address);
+    return;
+  }
+  m_constants_bound = true;
+  if (m_device->descriptor_heap()) {
+    VkPushDataInfoEXT push{VK_STRUCTURE_TYPE_PUSH_DATA_INFO_EXT};
+    push.offset = PUSH_CONSTANT_SIZE;
+    push.data = {&address, sizeof(address)};
+    m_device->vk().vkCmdPushDataEXT(m_cmd, &push);
+    return;
+  }
+  const u32 offset = nx::cast<u32>(place.offset);
+  for (const VkPipelineBindPoint point :
+       {VK_PIPELINE_BIND_POINT_GRAPHICS, VK_PIPELINE_BIND_POINT_COMPUTE})
+    m_device->vk().vkCmdBindDescriptorSets(
+        m_cmd, point, m_device->pipeline_layout(), CONSTANTS_SET, 1,
+        &buffer->constants, 1, &offset);
+}
+
 void VulkanCommandContext::bind_index_buffer(const gfx::buffer_handle handle,
                                              const gfx::index_type type,
                                              const u64 offset) {
@@ -988,12 +1013,22 @@ void VulkanCommandContext::bind_index_buffer(const gfx::buffer_handle handle,
                                           : VK_INDEX_TYPE_UINT16);
 }
 
+void VulkanCommandContext::expect_constants() const {
+#if !NX_BUILD_SHIPPING
+  if (m_reads_constants && !m_constants_bound)
+    nx::loge(nx::log::rhi,
+             "pipeline '{}' reads the constants, and its pass has bound none",
+             m_pipeline_name);
+#endif
+}
+
 void VulkanCommandContext::draw(const u32 vertex_count,
                                 const u32 instance_count,
                                 const u32 first_vertex,
                                 const u32 first_instance) {
   if (m_device == nullptr)
     return;
+  expect_constants();
   m_device->vk().vkCmdDraw(m_cmd, vertex_count, instance_count, first_vertex,
                            first_instance);
 }
@@ -1005,6 +1040,7 @@ void VulkanCommandContext::draw_indexed(const u32 index_count,
                                         const u32 first_instance) {
   if (m_device == nullptr)
     return;
+  expect_constants();
   m_device->vk().vkCmdDrawIndexed(m_cmd, index_count, instance_count,
                                   first_index, vertex_offset, first_instance);
 }
@@ -1013,6 +1049,7 @@ void VulkanCommandContext::dispatch(const u32 groups_x, const u32 groups_y,
                                     const u32 groups_z) {
   if (m_device == nullptr)
     return;
+  expect_constants();
   m_device->vk().vkCmdDispatch(m_cmd, groups_x, groups_y, groups_z);
 }
 
@@ -1024,6 +1061,7 @@ void VulkanCommandContext::draw_indirect(const gfx::buffer_handle buffer,
   const VulkanBuffer *buf = m_device->buffer(buffer);
   if (buf == nullptr)
     return;
+  expect_constants();
   m_device->vk().vkCmdDrawIndirect(
       m_cmd, buf->buffer, offset, draw_count,
       stride != 0 ? stride : nx::cast<u32>(sizeof(gfx::draw_indirect_command)));
@@ -1037,6 +1075,7 @@ void VulkanCommandContext::draw_mesh_tasks_indirect(
   const VulkanBuffer *buf = m_device->buffer(buffer);
   if (buf == nullptr)
     return;
+  expect_constants();
   m_device->vk().vkCmdDrawMeshTasksIndirectEXT(
       m_cmd, buf->buffer, offset, draw_count,
       stride != 0
@@ -1052,6 +1091,7 @@ void VulkanCommandContext::draw_indexed_indirect(
   const VulkanBuffer *buf = m_device->buffer(buffer);
   if (buf == nullptr)
     return;
+  expect_constants();
   m_device->vk().vkCmdDrawIndexedIndirect(
       m_cmd, buf->buffer, offset, draw_count,
       stride != 0 ? stride
@@ -1065,6 +1105,7 @@ void VulkanCommandContext::dispatch_indirect(const gfx::buffer_handle buffer,
   const VulkanBuffer *buf = m_device->buffer(buffer);
   if (buf == nullptr)
     return;
+  expect_constants();
   m_device->vk().vkCmdDispatchIndirect(m_cmd, buf->buffer, offset);
 }
 
@@ -1075,6 +1116,7 @@ void VulkanCommandContext::begin_compute_pass(const nx::string_view name) {
     return;
   }
   push_debug_group(name);
+  m_constants_bound = false;
 }
 
 void VulkanCommandContext::end_compute_pass() { pop_debug_group(); }
