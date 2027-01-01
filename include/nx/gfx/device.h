@@ -101,6 +101,10 @@ struct device_caps {
   /// One frame's commands can be recorded on several threads at once, through
   /// split_frame and begin_recording.
   bool parallel_recording = false;
+  /// A shader that holds much of its constants (bind_constants) through long
+  /// work spills more registers than one loading them through a pointer, as
+  /// Intel's Windows compiler makes it. Elsewhere constants spill fewer.
+  bool constants_spill = false;
 
   /// The sample counts a multisampled target may have in every attachment
   /// format, colour, integer and depth alike: bit N set where N samples

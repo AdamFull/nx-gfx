@@ -145,8 +145,11 @@ lacks gets (`part_counts` says what it has). The ABI (`bindless.h`,
 Beside the index buffer the constants are the only buffer binding. Use them for
 a struct that a long shader keeps taking fields of, such as a view's record:
 loaded through an `NxPtr` it stays in registers for as long as any field is
-wanted, and spills; bound, its fields are read where they are used. Everything
-else is an address in the push block. `bind_constants` takes the address of a
+wanted, and spills; bound, its fields are read where they are used. Intel's
+Windows compiler does the reverse in a large shader
+(`device_caps::constants_spill`): there a specialised one (`nx_features`) can
+load the struct through its pointer instead. Everything else is an address in
+the push block. `bind_constants` takes the address of a
 struct in a buffer of `Uniform` and `DeviceAddress` usage, at a multiple of
 `CONSTANTS_ALIGNMENT` (256) into it, and holds until the pass ends or the next
 call. A pipeline whose shaders read constants has them bound before it draws or

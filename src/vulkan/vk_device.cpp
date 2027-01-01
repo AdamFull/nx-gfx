@@ -863,6 +863,8 @@ bool VulkanDevice::select_physical_device() {
   m_caps.timestamps = m_caps.timestamp_period_ns > 0.f &&
                       props.properties.limits.timestampComputeAndGraphics;
   m_caps.parallel_recording = true;
+  m_caps.constants_spill =
+      m_driver_id == VK_DRIVER_ID_INTEL_PROPRIETARY_WINDOWS;
   m_caps.max_bindless_sampled_images =
       indexing.maxDescriptorSetUpdateAfterBindSampledImages;
   m_caps.max_bindless_storage_images =
